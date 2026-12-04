@@ -5,6 +5,7 @@ import { generateHtmlTemplate } from "../../src/services/htmlTemplate";
 import { sanitizeHtml } from "../../src/services/outputSanitizerCore";
 import { hardenGeneratedHtmlForOffline } from "../../src/services/htmlOfflineHardening";
 import type { WorkspaceFile } from "../../src/types";
+import "./mindMapFixtures";
 
 const output = "test-results/navigation-browser";
 mkdirSync(output, { recursive: true });

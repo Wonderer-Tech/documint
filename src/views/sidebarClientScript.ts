@@ -197,6 +197,18 @@ export const SIDEBAR_CLIENT_SCRIPT = String.raw`
     updateCustomEndpointVisibility();
     updateModelPlaceholder();
     updateActionAvailability();
+    updateMindMapHelp();
+  }
+
+  function updateMindMapHelp() {
+    var selector = $('mindMapMode');
+    var help = $('mindMapHelp');
+    if (!selector || !help) return;
+    help.textContent = selector.value === 'off'
+      ? 'Mind Map is excluded from this report.'
+      : (isLocalMode() || selector.value === 'local')
+        ? 'Interactive source map with file and symbol evidence. No additional AI request.'
+        : 'Adds an AI concept map using the selected provider, alongside the source map. One additional request when not cached.';
   }
 
   function setApiKeyStatus(configured, provider) {
@@ -367,6 +379,7 @@ export const SIDEBAR_CLIENT_SCRIPT = String.raw`
     if (typeof settings.customApiEndpoint === 'string') customEndpointInput.value = settings.customApiEndpoint;
     if (settings.depth) $('depth').value = settings.depth;
     if (settings.outputFormat) $('outputFormat').value = settings.outputFormat;
+    if (settings.mindMapMode && $('mindMapMode')) $('mindMapMode').value = settings.mindMapMode;
     if (previousProvider !== providerSel.value) {
       lastLocalModelDiscoveryProvider = '';
     }
@@ -512,6 +525,7 @@ export const SIDEBAR_CLIENT_SCRIPT = String.raw`
       customApiEndpoint: getCustomEndpoint(),
       depth: $('depth').value,
       outputFormat: $('outputFormat').value,
+      mindMapMode: $('mindMapMode').value,
       scope: 'workspace',
     };
     vscode.postMessage({ type: 'generate-documentation', payload: payload });
@@ -566,6 +580,7 @@ export const SIDEBAR_CLIENT_SCRIPT = String.raw`
         customApiEndpoint: getCustomEndpoint(),
         depth: $('depth').value,
         outputFormat: $('outputFormat').value,
+        mindMapMode: $('mindMapMode').value,
       };
       if (!validateCustomEndpointForRun()) return;
       if (!validateLocalProviderModelForRun()) return;
@@ -580,8 +595,9 @@ export const SIDEBAR_CLIENT_SCRIPT = String.raw`
     });
   });
 
-  ['depth','outputFormat'].forEach(function(id) {
+  ['depth','outputFormat','mindMapMode'].forEach(function(id) {
     $(id).addEventListener('change', function() {
+      updateMindMapHelp();
       var payload = {};
       payload[id] = this.value;
       vscode.postMessage({ type: 'update-settings', payload: payload });

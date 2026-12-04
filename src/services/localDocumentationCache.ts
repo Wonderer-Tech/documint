@@ -2,7 +2,7 @@ import { createHash } from "crypto";
 import type { WorkspaceFile } from "../types";
 
 export const LOCAL_DOCUMENTATION_CACHE_FILE = ".documint-local-cache.json";
-export const LOCAL_DOCUMENTATION_CACHE_VERSION = "local-documentation-cache-v29";
+export const LOCAL_DOCUMENTATION_CACHE_VERSION = "local-documentation-cache-v30";
 
 export interface LocalDocumentationOutputHashes {
   markdown?: string;
@@ -29,12 +29,14 @@ export function buildLocalDocumentationCacheKey(
     readme?: string;
     makefile?: string;
     dockerfile?: string;
+    mindMap?: boolean;
   } = {},
 ): string {
   const hash = createHash("sha256");
   hash.update(LOCAL_DOCUMENTATION_CACHE_VERSION);
   hash.update("\0project\0");
   hash.update(projectName);
+  hash.update(supplemental.mindMap === false ? "\0mind-map:off" : "\0mind-map:local");
 
   if (supplemental.readme !== undefined) {
     hash.update("\0readme\0");

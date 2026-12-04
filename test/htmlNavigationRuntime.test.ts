@@ -38,7 +38,13 @@ test("Local headings carry exact file identities including spaced and route-grou
 
 test("generated inline scripts parse independently from optional CDN libraries", () => {
   const html = documentHtml();
-  const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
+  const blocks = [...html.matchAll(/<script(\s[^>]*)?>([\s\S]*?)<\/script>/g)];
+  const scripts = blocks.filter((match) => !/type="application\/json"/.test(match[1] ?? "")).map((match) => match[2]);
+  // The existing code map also emits an empty JSON placeholder populated by
+  // its runtime. Parse populated data blocks, never execute them as JavaScript.
+  blocks.filter((match) => /type="application\/json"/.test(match[1] ?? "") && match[2].trim()).forEach((match) => {
+    assert.doesNotThrow(() => JSON.parse(match[2]), "embedded data blocks must be valid JSON");
+  });
   assert.ok(scripts.some((source) => source.includes("enhanceSidebarNavigation")));
   scripts.forEach((source, index) => assert.doesNotThrow(() => new Script(source, { filename: `generated-${index}.js` })));
 });

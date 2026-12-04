@@ -15,6 +15,7 @@ export interface DocGeneratorConfig {
   model: string;
   documentationDepth: "simple" | "basic" | "standard" | "comprehensive";
   outputFormat: "markdown" | "html" | "both";
+  mindMapMode?: "auto" | "local" | "off";
   targetLanguages: string[];
   maxTokens: number;
   temperature: number;

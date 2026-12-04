@@ -6,6 +6,8 @@ import {
   renderLocalCodeMapFragments,
 } from "./htmlLocalCodeMap";
 import type { LocalCodeMapData } from "./localCodeMapData";
+import type { MindMapData } from "./mindMapModel";
+import { renderMindMapFragments } from "./htmlMindMap";
 import {
   formatGeneratedTimestamp,
   resolveHtmlContentSecurityPolicy,
@@ -24,6 +26,7 @@ export interface HtmlTemplateOptions {
   totalLines?: number;
   logoSrc?: string;
   localCodeMap?: LocalCodeMapData;
+  mindMap?: MindMapData;
   externalAssets?: boolean;
 }
 
@@ -56,6 +59,7 @@ export function generateHtmlTemplate(options: HtmlTemplateOptions): string {
     options.localCodeMap,
     scriptNonce,
   );
+  const mindMap = renderMindMapFragments(options.mindMap, scriptNonce);
   const {
     highlightThemeLink,
     externalScriptTags,
@@ -109,6 +113,7 @@ export function generateHtmlTemplate(options: HtmlTemplateOptions): string {
 ${HTML_BASE_STYLES}
     ${READER_STYLES}
     ${localCodeMap.styles}
+    ${mindMap.styles}
   </style>
 </head>
 <body class="${bodyClassName}">
@@ -151,7 +156,7 @@ ${HTML_BASE_STYLES}
         <input class="sidebar-filter" id="sidebarFilter" type="search" placeholder="Filter sections..." autocomplete="off" spellcheck="false">
       </div>
       <div class="sidebar-label legacy-hidden">Contents</div>
-      <nav class="toc-nav" id="tocNav">${localCodeMapToc}${options.tocHtml}</nav>
+      <nav class="toc-nav" id="tocNav">${localCodeMapToc}${mindMap.tocHtml}${options.tocHtml}</nav>
     </div>
   </aside>
 
@@ -161,6 +166,7 @@ ${HTML_BASE_STYLES}
     </header>
     <div class="stats-banner">${statsHtml}</div>
     ${localCodeMap.markup}
+    ${mindMap.markup}
     ${options.contentHtml}
   </main>
 
@@ -185,6 +191,7 @@ ${HTML_BASE_STYLES}
 ${buildHtmlBaseScript({ highlightThemeDark, highlightThemeLight })}
   </script>
   ${localCodeMap.script}
+  ${mindMap.script}
   <footer class="doc-footer">
     <div class="doc-footer-inner">
       ${footerLogoHtml}

@@ -159,6 +159,17 @@
           "default": "both",
           "description": "Documentation files to generate. Applies to both AI and Local modes."
         },
+        "documint.mindMapMode": {
+          "type": "string",
+          "enum": ["auto", "local", "off"],
+          "default": "auto",
+          "description": "Include an interactive HTML mind map and compact Markdown outline. Automatic uses source facts in Local mode and adds AI concepts with the selected provider in AI mode (one additional request when not cached). Source only never adds an AI request.",
+          "enumDescriptions": [
+            "Follow documentation mode: source map locally, source and AI concept maps in AI mode.",
+            "Include only the deterministic source map, even in AI documentation.",
+            "Do not include a mind map."
+          ]
+        },
         "documint.targetLanguages": {
           "type": "array",
           "items": {
@@ -403,7 +414,8 @@
     "test:browser:fixtures": "esbuild test/browser/navigationFixtures.ts --bundle --platform=node --format=cjs --external:vscode --outfile=node_modules/documint-navigation-fixtures.cjs && node node_modules/documint-navigation-fixtures.cjs",
     "test:browser:navigation": "node tools/run-python.mjs test/browser/navigationAcceptance.py",
     "test:browser:reader": "node tools/run-python.mjs test/browser/readerAcceptance.py",
-    "test:browser": "npm run test:browser:fixtures && npm run test:browser:navigation && npm run test:browser:reader",
+    "test:browser:mind-map": "node tools/run-python.mjs test/browser/mindMapAcceptance.py",
+    "test:browser": "npm run test:browser:fixtures && npm run test:browser:navigation && npm run test:browser:reader && npm run test:browser:mind-map",
     "release:readiness": "node tools/release-readiness.mjs",
     "lockfile:validate": "node tools/validate-lockfile.mjs",
     "lockfile:adopt": "node tools/adopt-lockfile.mjs",

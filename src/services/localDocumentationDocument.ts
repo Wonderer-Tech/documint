@@ -12,6 +12,8 @@ import { generateHtmlTemplate } from "./htmlTemplate";
 import { buildLocalCodeMapData } from "./localCodeMapData";
 import { escapeRawHtmlOutsideMarkdownCode } from "./markdownEscaping";
 import { sanitizeRenderedMarkdownUrls } from "./htmlMarkdownSafety";
+import { buildLocalMindMap } from "./mindMapModel";
+import { renderMindMapMarkdown } from "./mindMapMarkdown";
 
 export interface LocalDocumentationDocument {
   markdown: string;
@@ -23,6 +25,7 @@ export interface LocalDocumentationDocument {
 }
 
 export interface LocalDocumentationDocumentOptions {
+  mindMap?: boolean;
   readme?: string;
   makefile?: string;
   dockerfile?: string;
@@ -53,6 +56,7 @@ export function buildLocalDocumentationDocument(
     model,
     { surface: "markdown" },
   );
+  const mindMap = options.mindMap === false ? undefined : buildLocalMindMap(model);
   const htmlOverview = renderLocalProjectDocumentationFromModel(
     model,
     { surface: "html" },
@@ -65,7 +69,7 @@ export function buildLocalDocumentationDocument(
   );
   const markdown = assembleDocumentMarkdown(
     markdownOverview,
-    markdownArchitecture,
+    [markdownArchitecture, mindMap ? renderMindMapMarkdown(mindMap) : ""].filter(Boolean).join("\n\n---\n\n"),
     fileSections,
   );
   const htmlSourceMarkdown = assembleDocumentMarkdown(
@@ -94,6 +98,7 @@ export function buildLocalDocumentationDocument(
       languages,
       totalLines,
       localCodeMap: buildLocalCodeMapData(model),
+      mindMap,
       externalAssets: false,
     }),
     fileCount: model.files.length,

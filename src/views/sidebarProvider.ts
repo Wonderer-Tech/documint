@@ -6,6 +6,7 @@ import { SecretStorageManager } from "../config/secretStorage";
 import { resolveProviderSelection } from "../providers/providerSelection";
 import { discoverLocalProviderModels } from "../providers/localProviderDiscovery";
 import { normalizeGenerationMode } from "../services/generationMode";
+import { normalizeMindMapMode } from "../services/mindMapPolicy";
 
 export class SidebarProvider implements vscode.WebviewViewProvider {
   private _view?: vscode.WebviewView;
@@ -29,6 +30,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       customApiEndpoint: "",
       depth: "standard",
       outputFormat: "both",
+      mindMapMode: "auto",
     },
   };
 
@@ -176,6 +178,9 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                 payload.generationMode,
               );
             }
+            if (typeof payload.mindMapMode === "string") {
+              payload.mindMapMode = normalizeMindMapMode(payload.mindMapMode);
+            }
 
             if (
               typeof payload.provider === "string" ||
@@ -298,6 +303,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         config.get<string>("documentationDepth") || this._state.settings.depth,
       outputFormat:
         config.get<string>("outputFormat") || this._state.settings.outputFormat,
+      mindMapMode: normalizeMindMapMode(config.get<string>("mindMapMode")),
     };
 
     try {
@@ -333,6 +339,9 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     }
     if (typeof payload.outputFormat === "string") {
       updates.push(["outputFormat", payload.outputFormat]);
+    }
+    if (typeof payload.mindMapMode === "string") {
+      updates.push(["mindMapMode", normalizeMindMapMode(payload.mindMapMode)]);
     }
 
     for (const [key, value] of updates) {

@@ -2,6 +2,20 @@
 
 All notable changes to DocuMint are documented here.
 
+## Unreleased — Interactive Mind Map
+
+### Added
+
+- Source-grounded Mind Map in Local and AI reports, plus an optional AI concept view using the selected provider.
+- Source, symbol, and dependency inspection; branch expand/collapse; search; keyboard navigation; pan/zoom/fit; fullscreen; offline SVG/PNG export.
+- `documint.mindMapMode` and sidebar control: follow documentation mode, source only, or off.
+- Strict AI reference validation, bounded prompts/maps, cancellation support, source fallback, and a separate revalidated AI cache.
+- Compact Markdown outline and dedicated provider-free Chromium acceptance.
+
+### Changed
+
+- Local output cache compatibility is v30 and includes mind-map visibility; Clear Cache also clears AI mind-map data.
+
 ## 1.0.11 — Sidebar review & feedback card
 
 1.0.11 replaces the notification-style review flow with a complete review experience inside the DocuMint sidebar.

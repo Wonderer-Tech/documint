@@ -15,6 +15,7 @@ import {
 } from "./services/generationCachePolicy";
 import { generationRunContext } from "./services/generationRunContext";
 import { normalizeGenerationMode } from "./services/generationMode";
+import { normalizeMindMapMode } from "./services/mindMapPolicy";
 import { normalizeDocumentationDepth } from "./services/generationDepth";
 import { ReviewPromptService } from "./services/reviewPromptService";
 import { ProviderFactory } from "./providers/providerFactory";
@@ -40,6 +41,7 @@ interface GenerationCommandPayload {
   customApiEndpoint?: string;
   depth?: string;
   outputFormat?: string;
+  mindMapMode?: string;
   targetPaths?: string[];
   scope?: string;
   contextWindow?: number;
@@ -208,6 +210,9 @@ export function activate(context: vscode.ExtensionContext) {
         getDocuMintConfiguration()
           .get<string>("generationMode"),
     );
+    const mindMapMode = normalizeMindMapMode(
+      payload.mindMapMode ?? getDocuMintConfiguration().get<string>("mindMapMode"),
+    );
     if (generationMode === "local") {
       if (!vscode.workspace.isTrusted) {
         const message =
@@ -231,6 +236,7 @@ export function activate(context: vscode.ExtensionContext) {
       try {
         const outputPaths: GeneratedOutputPaths =
           await localDocGenerator.generateDocumentation(workspaceFolder, {
+            mindMapMode,
             outputFormat:
               (payload.outputFormat as "markdown" | "html" | "both") || "both",
             targetPaths: payload.targetPaths,
@@ -404,6 +410,7 @@ export function activate(context: vscode.ExtensionContext) {
         payload.contextWindow,
         () =>
           docGenerator.generateDocumentation(workspaceFolder, {
+            mindMapMode,
             provider: providerName,
             model: modelName,
             depth: normalizedDepth,
@@ -520,6 +527,7 @@ export function activate(context: vscode.ExtensionContext) {
       ".documint-visual-cache.json",
       ".documint-generation-cache-key.json",
       LOCAL_DOCUMENTATION_CACHE_FILE,
+      ".documint-mind-map-cache.json",
     ];
     let deletedCount = 0;
 

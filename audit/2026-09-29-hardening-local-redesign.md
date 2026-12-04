@@ -13,6 +13,16 @@
 
 _Last updated: 2026-10-01_
 
+### Authorized feature branch — 2026-12-04
+
+The user authorized a professional Local + AI Mind Map on a separate branch, `feat/interactive-ai-mind-map`. This new scope supersedes the older release-first sequencing note below for this branch only. The pending 1.0.11 release is a separate task. See [Mind Map implementation and verification](./2026-12-04-mind-map.md) for the current slice. No Actions dispatch, release tag, Marketplace publish, or main-branch merge is part of this work.
+
+- [x] Source model, provider, cache, and renderer integration seams reviewed against the canonical Local data model.
+- [x] Baseline `npm test`: build and 417 tests pass.
+- [x] Implement bounded source map and validated AI enrichment with local fallback.
+- [x] Integrate offline interactive renderer, settings, cache, and Markdown outline.
+- [x] Complete regression/browser validation and independent review: 466 tests, self-audit, and all three Chromium suites pass. Review fixes cover configuration drift, exact AI file-heading navigation, oversized cache reads, and complete large-map Fit.
+
 - ✅ Retired obsolete source-repair workflows/scripts and the old VSIX self-commit workflow.
 - ✅ Current tree sanity check confirms obsolete repair/VSIX workflow artifacts and committed VSIX binaries are absent.
 - ✅ Added a tag-only GitHub Release workflow for future VSIX assets; current source tree no longer carries committed VSIX binaries.

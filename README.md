@@ -50,6 +50,7 @@ DocuMint writes generated documentation to:
 - [See 1.0.11 in Action](#see-1011-in-action)
 - [How It Works](#how-it-works)
 - [Local Project Map](#local-project-map)
+- [Interactive Mind Map](#interactive-mind-map)
 - [Supported Providers](#supported-providers)
 - [Supported Languages](#supported-languages)
 - [Install](#install)
@@ -201,6 +202,25 @@ The Local Project Map is designed around real developer questions rather than a 
 
 The project map stays conservative: when a fact is not supported by source evidence, DocuMint does not invent one.
 
+## Interactive Mind Map
+
+The feature branch adds a **Mind map** section to generated HTML and a compact outline to Markdown. Use it to move from a module or idea to the actual files, declarations, and dependency relationships behind it.
+
+- **Source map** groups real modules and files from the same canonical source model as Local Documentation. Local mode never calls an AI provider.
+- **AI concepts** groups source evidence into ideas using your selected cloud or local provider. It keeps the source map available as a separate view. File, symbol, and line references are validated; the explanations remain AI interpretations that should be reviewed.
+- Explore branches with expand/collapse, search, arrow keys, pan, zoom, Fit, and fullscreen. Select a node to inspect its source references, declarations, Uses, and Used by.
+- Download the visible map as SVG or PNG. The Mind Map works offline without fetching fonts, scripts, or other assets.
+
+The **Mind Map** sidebar control (also `documint.mindMapMode`) supports:
+
+| Value | Behavior |
+| --- | --- |
+| `auto` (default) | Source map in Local mode; source and AI concept maps in AI mode. AI adds one request when not cached. |
+| `local` | Source map only, including when the rest of the report uses AI. |
+| `off` | Omit the map and its Markdown outline. |
+
+AI failures or rejected responses retain a usable source map with a status message. Cancelling a run still cancels generation. Maps and prompts are bounded for large projects; coverage counts identify files outside a map, and the full per-file documentation remains available. The Markdown outline is limited to 48 nodes to keep it readable; HTML contains the complete generated map.
+
 ## Supported Providers
 
 AI mode is configured using `documint.aiProvider`:
@@ -309,7 +329,7 @@ Contributed commands:
 - `aiDocGenerator.generateDocumentation` - Generate documentation
 - `aiDocGenerator.cancelGeneration` - Cancel generation
 - `aiDocGenerator.configureApiKey` - Configure API key
-- `aiDocGenerator.clearCache` - Clear AI documentation, visual, generation-settings, and Local documentation cache markers
+- `aiDocGenerator.clearCache` - Clear AI documentation, visual, mind-map, generation-settings, and Local documentation cache markers
 
 Internal scope commands used by sidebar:
 
@@ -327,6 +347,7 @@ New settings are published under `documint.*`. Existing explicit `aiDocGenerator
 - `documint.model` (`gpt-5.4-nano` by default; AI mode only)
 - `documint.documentationDepth` (`simple | basic | standard | comprehensive`; AI mode only)
 - `documint.outputFormat` (`markdown | html | both`)
+- `documint.mindMapMode` (`auto | local | off`, `auto` by default)
 - `documint.targetLanguages` (all listed supported scanner languages by default)
 - `documint.maxTokens`
 - `documint.temperature`
@@ -452,6 +473,7 @@ Generated output is written to a dedicated `documint/` directory in the workspac
 - `documint/.documint-visual-cache.json` — AI visual cache
 - `documint/.documint-generation-cache-key.json` — AI cache compatibility marker
 - `documint/.documint-local-cache.json` — Local source/output cache manifest
+- `documint/.documint-mind-map-cache.json` — Validated AI mind-map cache, reused only for matching source and generation settings
 
 DocuMint no longer writes generated output into your project's `docs/` directory. Existing legacy `docs/` files are not moved or deleted automatically.
 
@@ -464,6 +486,7 @@ The HTML renderer includes:
 - Local file/description/export search with Ctrl/Cmd+K
 - Theme toggle
 - Question-first Local project map
+- Interactive source and AI mind maps with evidence inspection and SVG/PNG export
 - File-size treemap and dependency-reach view
 - Suggested reading path
 - Connected file cards with Uses / Used by relationships

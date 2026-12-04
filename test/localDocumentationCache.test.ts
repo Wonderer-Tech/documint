@@ -69,7 +69,7 @@ test("Local cache manifest preserves verified output hashes", () => {
 
   assert.deepEqual(parsed, manifest);
   assert.equal(LOCAL_DOCUMENTATION_CACHE_FILE, ".documint-local-cache.json");
-  assert.equal(LOCAL_DOCUMENTATION_CACHE_VERSION, "local-documentation-cache-v29");
+  assert.equal(LOCAL_DOCUMENTATION_CACHE_VERSION, "local-documentation-cache-v30");
 });
 
 test("Local cache parser rejects stale or malformed manifests", () => {
@@ -146,5 +146,5 @@ test("Local generator reads optional root build files before cache lookup", () =
 
   assert.match(source, /\["Makefile", "makefile"\]/);
   assert.match(source, /\["Dockerfile", "dockerfile"\]/);
-  assert.match(source, /\{ readme, makefile, dockerfile \}/);
+  assert.match(source, /\{ readme, makefile, dockerfile, mindMap \}/);
 });

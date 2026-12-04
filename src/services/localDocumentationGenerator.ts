@@ -18,10 +18,13 @@ import {
 import { buildLocalDocumentationDocument } from "./localDocumentationDocument";
 import { sanitizeGeneratedOutputs } from "./outputSanitizer";
 import { DOCUMINT_OUTPUT_DIRECTORY } from "../outputDirectory";
+import { normalizeMindMapMode, type MindMapMode } from "./mindMapPolicy";
+import { getDocuMintConfiguration } from "../config/configuration";
 
 export interface LocalDocumentationGeneratorOptions {
   outputFormat?: "markdown" | "html" | "both";
   targetPaths?: string[];
+  mindMapMode?: MindMapMode;
 }
 
 /**
@@ -47,6 +50,9 @@ export class LocalDocumentationGenerator {
     workspaceFolder: vscode.WorkspaceFolder,
     options: LocalDocumentationGeneratorOptions = {},
   ): Promise<GeneratedOutputPaths> {
+    const mindMap = normalizeMindMapMode(
+      options.mindMapMode ?? getDocuMintConfiguration().get<string>("mindMapMode"),
+    ) !== "off";
     this.throwIfCancelled("scan");
     this.report({
       phase: "scanning",
@@ -86,7 +92,7 @@ export class LocalDocumentationGenerator {
     const cacheKey = buildLocalDocumentationCacheKey(
       workspaceFolder.name,
       files,
-      { readme, makefile, dockerfile },
+      { readme, makefile, dockerfile, mindMap },
     );
 
     this.report({
@@ -141,7 +147,7 @@ export class LocalDocumentationGenerator {
       workspaceFolder.name,
       files,
       project,
-      { readme, makefile, dockerfile },
+      { readme, makefile, dockerfile, mindMap },
     );
 
     this.throwIfCancelled("write");

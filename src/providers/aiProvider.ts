@@ -9,6 +9,7 @@ import {
 } from "./chunkTokenBudget";
 import { ProviderRequestStartScheduler } from "./providerRequestStartScheduler";
 import { resolveContextOutputTokenBudget } from "./contextOutputBudget";
+import { resolveOutputTokenLimit } from "./outputTokenLimitCore";
 
 export interface AIProvider {
   name: string;
@@ -33,6 +34,8 @@ export interface RawMarkdownPromptParams {
   systemPrompt: string;
   userPrompt: string;
   model?: string;
+  /** Optional per-request output ceiling; stricter context/provider limits win. */
+  maxTokens?: number;
   rateLimitDelay?: number;
   cancellationToken?: vscode.CancellationToken;
 }
@@ -108,7 +111,10 @@ export abstract class BaseAIProvider implements AIProvider {
     const maxTokens = resolveContextOutputTokenBudget({
       contextWindow: maxCtx,
       inputTokens,
-      providerOutputLimit: this.getMaxOutputTokens(model),
+      providerOutputLimit: resolveOutputTokenLimit(
+        this.getMaxOutputTokens(model),
+        params.maxTokens,
+      ),
     });
 
     if (params.cancellationToken?.isCancellationRequested) {
