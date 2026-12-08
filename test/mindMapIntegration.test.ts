@@ -33,7 +33,7 @@ test("complete Local artifacts include a source map and readable outline without
   const document = buildLocalDocumentationDocument("Fixture", files, project);
   assert.match(document.html, /id="documint-mind-map"/);
   assert.match(document.html, /href="#documint-mind-map"/);
-  assert.match(document.markdown, /## Mind map/);
+  assert.match(document.markdown, /## Project Map/);
   assert.match(document.markdown, /No AI interpretation is used/);
   assert.match(document.markdown, /2 of 2 scanned files/);
   assert.doesNotMatch(document.markdown, /```(?:json|mind-map)/);
@@ -43,7 +43,7 @@ test("complete Local artifacts include a source map and readable outline without
 test("disabling mind maps removes both HTML and Markdown surfaces", () => {
   const document = buildLocalDocumentationDocument("Fixture", files, project, { mindMap: false });
   assert.doesNotMatch(document.html, /id="documint-mind-map"/);
-  assert.doesNotMatch(document.markdown, /## Mind map/);
+  assert.doesNotMatch(document.markdown, /## Project Map/);
   assert.match(document.html, /data-documint-local-code-map/);
 });
 

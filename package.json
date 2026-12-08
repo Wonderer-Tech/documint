@@ -168,11 +168,11 @@
             "off"
           ],
           "default": "auto",
-          "description": "Include an interactive HTML mind map and compact Markdown outline. Automatic uses source facts in Local mode and adds AI concepts with the selected provider in AI mode (one additional request when not cached). Source only never adds an AI request.",
+          "description": "Include an interactive HTML Project Map and compact Markdown outline. Automatic uses source facts in Local mode and adds AI concepts with the selected provider in AI mode (one additional request when not cached). Source only never adds an AI request.",
           "enumDescriptions": [
             "Follow documentation mode: source map locally, source and AI concept maps in AI mode.",
             "Include only the deterministic source map, even in AI documentation.",
-            "Do not include a mind map."
+            "Omit the Project Map."
           ]
         },
         "documint.targetLanguages": {

@@ -6,7 +6,7 @@ import { relativeSourceHref } from "./sourceLink";
 export function renderMindMapMarkdown(data: MindMapData): string {
   const tree = data.ai ?? data.local;
   const lines = [
-    "## Mind map",
+    "## Project Map",
     "",
     data.ai
       ? "AI interpretation with source references checked against the scanned project. Labels and explanations still need human review."

@@ -50,7 +50,7 @@ DocuMint writes generated documentation to:
 - [See 1.0.11 in Action](#see-1011-in-action)
 - [How It Works](#how-it-works)
 - [Local Project Map](#local-project-map)
-- [Interactive Mind Map](#interactive-mind-map)
+- [Project Map](#project-map)
 - [Supported Providers](#supported-providers)
 - [Supported Languages](#supported-languages)
 - [Install](#install)
@@ -184,7 +184,7 @@ Both modes save their rendered documentation under `documint/`.
 
 ## Local Project Map
 
-Explore the same source model visually in the [Interactive Mind Map](#interactive-mind-map), using the original two-sided tree layout.
+Explore the same source model visually in the [Project Map](#project-map), using the original two-sided tree layout.
 
 The Local Project Map is designed around real developer questions rather than a fixed list of generic documentation sections:
 
@@ -204,11 +204,13 @@ The Local Project Map is designed around real developer questions rather than a 
 
 The project map stays conservative: when a fact is not supported by source evidence, DocuMint does not invent one.
 
-## Interactive Mind Map
+## Project Map
 
-Explore a codebase through a **source-grounded interactive tree mind map**, from architecture and features down to files and declarations. The Mind Map appears in generated HTML documentation, with a compact outline in Markdown.
+Explore a codebase through a **source-grounded interactive tree**, from architecture and features down to files and declarations. The Project Map appears in generated HTML documentation, with a compact outline in Markdown.
 
-Generate and open an HTML report to explore the interactive tree. This feature is currently in development on the Mind Map feature branch, not part of the published 1.0.11 release.
+Generate and open an HTML report to explore the interactive tree. This feature is currently in development on the `feat/interactive-ai-mind-map` branch.
+
+![DocuMint Project Map in Local mode](resources/readme/documint-project-map-local.png)
 
 | Feature | What it does |
 | --- | --- |
@@ -225,8 +227,8 @@ Generate and open an HTML report to explore the interactive tree. This feature i
 ### How to use
 
 1. Open a workspace in VS Code and choose Local or AI documentation.
-2. Select HTML or Both. The Mind Map is included automatically when generating from the sidebar.
-3. Generate documentation, open `documint/documentation.html`, and select **Mind map** in the navigation.
+2. Select HTML or Both. The Project Map is included automatically when generating from the sidebar.
+3. Generate documentation, open `documint/documentation.html`, and select **Project Map** in the navigation.
 4. Select a node to inspect its source references. Double-click to focus, use Detail to control depth, and use the navigator or Fit to orient yourself.
 
 The sidebar automatically follows the selected documentation mode. The existing `documint.mindMapMode` configuration remains available for non-sidebar generation:
@@ -504,7 +506,7 @@ The HTML renderer includes:
 - Local file/description/export search with Ctrl/Cmd+K
 - Theme toggle
 - Question-first Local project map
-- Interactive source and AI mind maps with evidence inspection and SVG/PNG export
+- Interactive Project Map with source and AI views, evidence inspection, and SVG/PNG export
 - File-size treemap and dependency-reach view
 - Suggested reading path
 - Connected file cards with Uses / Used by relationships
@@ -730,4 +732,4 @@ Larger contexts consume more memory. Verify `ollama ps` after changing the conte
 
 #### Hybrid local AI generation
 
-Ollama and LM Studio AI runs use one canonical source model for the project overview, verified file facts, and automatic mind map. The CPU renders API signatures, imports, relationships and other source evidence. Only executable or uncertain files need model interpretation; empty files, valid JSON, and narrowly recognized type-only import/re-export files use source facts without inference. Semantic prompts contain source once and request depth-aware behavioral explanations instead of reproducing reference tables. Oversized source is split without dropping text. Complete marked sections from partial batches are retained; failed semantic sections keep factual documentation and are not cached as successes. The sidebar reports actual token usage where the runtime exposes it, request counts, summed request times and measured Ollama decode throughput. These are not promises of a particular speedup. Cloud AI and the no-AI Local mode retain their existing behavior.
+Ollama and LM Studio AI runs use one canonical source model for the project overview, verified file facts, and automatic Project Map. The CPU renders API signatures, imports, relationships and other source evidence. Only executable or uncertain files need model interpretation; empty files, valid JSON, and narrowly recognized type-only import/re-export files use source facts without inference. Semantic prompts contain source once and request depth-aware behavioral explanations instead of reproducing reference tables. Oversized source is split without dropping text. Complete marked sections from partial batches are retained; failed semantic sections keep factual documentation and are not cached as successes. The sidebar reports actual token usage where the runtime exposes it, request counts, summed request times and measured Ollama decode throughput. These are not promises of a particular speedup. Cloud AI and the no-AI Local mode retain their existing behavior.

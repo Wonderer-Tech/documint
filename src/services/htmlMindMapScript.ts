@@ -614,7 +614,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       output.appendChild(vector('rect', { width: width, height: height, fill: background }));
       var projectLabel = String(data.projectName), maxTitleCharacters = Math.max(20, Math.min(70, Math.floor((width - margin * 2) / 19) - 12));
       if (Array.from(projectLabel).length > maxTitleCharacters) projectLabel = Array.from(projectLabel).slice(0, maxTitleCharacters - 1).join('') + '…';
-      output.appendChild(vector('text', { x: margin, y: margin + 17, fill: ink, 'font-family': 'system-ui, sans-serif', 'font-size': 19, 'font-weight': 700 }, projectLabel + ' · Mind map'));
+      output.appendChild(vector('text', { x: margin, y: margin + 17, fill: ink, 'font-family': 'system-ui, sans-serif', 'font-size': 19, 'font-weight': 700 }, projectLabel + ' · Project Map'));
       output.appendChild(vector('text', { x: margin, y: margin + 39, fill: ink, 'font-family': 'system-ui, sans-serif', 'font-size': 11, opacity: .75 }, (mode === 'ai' ? 'AI interpretation · source references checked' : 'Source structure · generated locally') + ' · ' + plural(visibleNodes.length, 'visible node') + ' · ' + currentTree.mappedFileCount + '/' + data.files.length + ' files mapped'));
       output.appendChild(clone);
       return { text: new XMLSerializer().serializeToString(output), width: width, height: height };

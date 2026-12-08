@@ -107,7 +107,7 @@ test("README-only media stays out of VSIX while runtime icons remain packageable
     );
   }
 
-  assert.match(readme, /source-grounded interactive tree mind map/);
+  assert.match(readme, /^## Project Map$/m);
   assert.doesNotMatch(readme, /resources\/readme\/mind-map\.(?:png|svg)/);
   assert.match(readme, /`documint\/documentation\.md`/);
   assert.match(readme, /`documint\/documentation\.html`/);

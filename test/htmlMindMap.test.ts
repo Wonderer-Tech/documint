@@ -117,7 +117,7 @@ test("the original tree is the only layout and dependency inspection stays avail
 
 test("mind map includes explicit depth and keyboard-accessible recenter controls", () => {
   const rendered = renderMindMapFragments(fixture());
-  assert.match(rendered.markup, /id="dm-mm-depth" aria-label="Mind map detail level"/);
+  assert.match(rendered.markup, /id="dm-mm-depth" aria-label="Project Map detail level"/);
   assert.match(rendered.markup, /id="dm-mm-overview-camera"/);
   assert.match(rendered.markup, /data-mm-action="recenter"/);
   assert.match(rendered.script, /function focusSource/);

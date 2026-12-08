@@ -406,13 +406,13 @@ export class DocGeneratorService {
         this.throwIfCancelled("format", "__mind_map__");
         this.reportProgress({
           phase: "generating",
-          currentFile: "mind map",
+          currentFile: "Project Map",
           totalFiles,
           processedFiles: totalFiles,
           percentage: 92,
           message: mindMapMode === "auto"
-            ? "Building a source-backed AI mind map..."
-            : "Building the source mind map...",
+            ? "Building a source-backed AI Project Map..."
+            : "Building the source view of the Project Map...",
         });
         const sourceModel = localModel ?? buildLocalDocumentationModel(
           workspaceFolder.name,
@@ -472,15 +472,15 @@ export class DocGeneratorService {
         }
         this.reportProgress({
           phase: "formatting",
-          currentFile: "mind map",
+          currentFile: "Project Map",
           totalFiles,
           processedFiles: totalFiles,
           percentage: 94,
           message: result.status === "cached"
-            ? "Reused and source-validated the cached AI mind map."
+            ? "Reused and source-validated the cached AI Project Map."
             : result.status === "fallback"
-              ? "AI grouping unavailable; retaining the verified source mind map."
-              : "Mind map ready for documentation output.",
+              ? "AI grouping unavailable; retaining the verified source view of the Project Map."
+              : "Project Map ready for documentation output.",
         });
       }
 

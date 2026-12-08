@@ -230,7 +230,7 @@ test("AI documentation source-only and disabled map modes do not call the raw ma
       assert.match(markdown, /No AI interpretation is used/);
     } else {
       assert.equal(map, undefined);
-      assert.doesNotMatch(markdown, /## Mind map/);
+      assert.doesNotMatch(markdown, /## Project Map/);
     }
   }
 });
