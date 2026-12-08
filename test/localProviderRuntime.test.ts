@@ -22,7 +22,10 @@ test("local provider runtime is keyless and uses loopback preset policy", () => 
 
   assert.match(source, /public readonly isLocal = true/);
   assert.match(source, /getLocalPresetDefinition\(this\.name\)/);
-  assert.match(source, /LOCAL_PROVIDER_REQUEST_TIMEOUT_MS/);
+  assert.match(source, /timeout: runtime\.timeoutMs/);
+  assert.match(source, /num_ctx: contextWindow/);
+  assert.match(source, /num_predict: maxTokens/);
+  assert.doesNotMatch(source, /capRequestedOutputTokens\(/);
   assert.doesNotMatch(source, /Authorization:/);
   assert.match(source, /localPresetModelRequiredMessage\(this\.name\)/);
 });

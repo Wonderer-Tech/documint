@@ -79,3 +79,12 @@ test("preserves cancellation identity", () => {
   cancelled.name = "AbortError";
   assert.equal(normalizeProviderRequestError(cancelled, "Example"), cancelled);
 });
+
+test("local errors do not claim an automatic retry occurred", () => {
+  assert.doesNotMatch(normalizeProviderRequestError(
+    { code: "ETIMEDOUT", message: "timeout" }, "Ollama", false,
+  ).message, /after retrying/i);
+  assert.match(normalizeProviderRequestError(
+    { response: { status: 503, data: { error: "busy" } } }, "Ollama", false,
+  ).message, /not automatically repeated/i);
+});

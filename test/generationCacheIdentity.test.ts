@@ -112,3 +112,17 @@ test("cache identity normalizes invalid numeric settings", () => {
   assert.equal(identity.temperature, 0.3);
   assert.equal(identity.contextWindow, null);
 });
+
+test("local AI cache identity ignores cloud-only output settings and tracks local policy", () => {
+  const input = { providerName: "ollama", model: "qwen3:14b" };
+  const first = buildGenerationCacheIdentity(baseSettings, input);
+  assert.equal(first.maxTokens, 0);
+  assert.deepEqual(first, buildGenerationCacheIdentity({ ...baseSettings, maxTokens: 9000 }, input));
+  const configured = buildGenerationCacheIdentity({
+    ...baseSettings, localMaxTokens: 12000, localContextWindow: 32768, localThinking: true,
+  }, input);
+  assert.equal(configured.maxTokens, 12000);
+  assert.equal(configured.contextWindow, 32768);
+  assert.equal(configured.localThinking, true);
+  assert.notDeepEqual(first, configured);
+});

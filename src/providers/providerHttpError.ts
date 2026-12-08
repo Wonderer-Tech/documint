@@ -13,7 +13,11 @@ const TIMEOUT_CODES = new Set([
 export function normalizeProviderRequestError(
   error: unknown,
   providerLabel: string,
+  retriesEnabled = true,
 ): Error {
+  const retryNotice = retriesEnabled
+    ? "DocuMint already retried the transient request within its retry limit."
+    : "The local request was not automatically repeated.";
   const record = getRecord(error);
   const response = getRecord(record?.response);
   const status = extractProviderHttpStatus(error);
@@ -56,28 +60,28 @@ export function normalizeProviderRequestError(
   if (status === 429) {
     return new Error(
       `${providerLabel} rate limit exceeded (429): ${originalMessage}. ` +
-        `DocuMint already retried the transient request within its retry limit.`,
+        retryNotice,
     );
   }
 
   if (status === 408) {
     return new Error(
       `${providerLabel} request timed out (408): ${originalMessage}. ` +
-        `DocuMint already retried the transient request within its retry limit.`,
+        retryNotice,
     );
   }
 
   if (status === 425) {
     return new Error(
       `${providerLabel} request remained too early to process (425): ${originalMessage}. ` +
-        `DocuMint already retried the transient request within its retry limit.`,
+        retryNotice,
     );
   }
 
   if (status !== undefined && status >= 500) {
     return new Error(
       `${providerLabel} server error (${status}): ${originalMessage}. ` +
-        `DocuMint already retried the transient request within its retry limit.`,
+        retryNotice,
     );
   }
 
@@ -89,8 +93,8 @@ export function normalizeProviderRequestError(
     const timedOut = isTimeoutCode(code);
     return new Error(
       timedOut
-        ? `${providerLabel} request timed out after retrying: ${originalMessage}`
-        : `${providerLabel} network request failed after retrying: ${originalMessage}`,
+        ? `${providerLabel} request timed out${retriesEnabled ? " after retrying" : ""}: ${originalMessage}`
+        : `${providerLabel} network request failed${retriesEnabled ? " after retrying" : ""}: ${originalMessage}`,
     );
   }
 

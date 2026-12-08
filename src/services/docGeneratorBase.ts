@@ -36,6 +36,7 @@ import type { MindMapData } from "./mindMapModel";
 import { renderMindMapMarkdown } from "./mindMapMarkdown";
 import { normalizeMindMapMode, type MindMapMode } from "./mindMapPolicy";
 import { getLocalPresetDefinition } from "../providers/localProviderPolicy";
+import { localBatchFits, type LocalRuntimeInfo } from "../providers/localRuntimePolicy";
 
 export interface DocGeneratorOptions {
   provider?: string;
@@ -173,6 +174,7 @@ export class DocGeneratorService {
   private sourceAnalyzer: SourceAnalyzer;
   private documentationValidator: DocumentationValidator;
   private aiProvider: BaseAIProvider;
+  private localRuntime?: LocalRuntimeInfo;
   private secretManager: SecretStorageManager;
   private cancellationToken?: vscode.CancellationToken;
   private progressCallback?: (progress: GenerationProgress) => void;
@@ -207,6 +209,7 @@ export class DocGeneratorService {
         options.provider,
       );
       this.aiProvider = ProviderFactory.create(providerName, this.context);
+      this.localRuntime = undefined;
       // Snapshot the map's run settings before asynchronous scanning/generation.
       const runConfiguration = getDocuMintConfiguration();
       const mindMapMode = normalizeMindMapMode(
@@ -215,7 +218,9 @@ export class DocGeneratorService {
       const mindMapSettings = {
         model: options.model || runConfiguration.get<string>("model") || "",
         temperature: runConfiguration.get<number>("temperature"),
-        maxTokens: runConfiguration.get<number>("maxTokens"),
+        maxTokens: runConfiguration.get<number>(
+          providerName === "ollama" || providerName === "lmstudio" ? "localMaxTokens" : "maxTokens",
+        ),
         endpoint: providerName === "custom"
           ? runConfiguration.get<string>("customApiEndpoint") ?? ""
           : providerName === "ollama" || providerName === "lmstudio"
@@ -229,7 +234,9 @@ export class DocGeneratorService {
           : mindMapSettings.endpoint;
         return (options.model || current.get<string>("model") || "") === mindMapSettings.model &&
           current.get<number>("temperature") === mindMapSettings.temperature &&
-          current.get<number>("maxTokens") === mindMapSettings.maxTokens &&
+          current.get<number>(
+            providerName === "ollama" || providerName === "lmstudio" ? "localMaxTokens" : "maxTokens",
+          ) === mindMapSettings.maxTokens &&
           currentEndpoint === mindMapSettings.endpoint;
       };
 
@@ -294,6 +301,24 @@ export class DocGeneratorService {
         message:
           "Preparing local CPU context: dependency graph, symbols, imports, and prompts...",
       });
+
+      if (providerName === "ollama" || providerName === "lmstudio") {
+        this.reportProgress({
+          phase: "parsing", currentFile: "", totalFiles: files.length,
+          processedFiles: 0, percentage: 9,
+          message: "Detecting loaded local model context and inference capabilities...",
+        });
+        this.localRuntime = await this.aiProvider.prepareLocalRuntime(
+          mindMapSettings.model, options.contextWindow, this.cancellationToken,
+        );
+        if (!this.localRuntime) throw new Error("Local runtime preparation failed.");
+        options = { ...options, model: this.localRuntime.model, contextWindow: this.localRuntime.contextWindow };
+        this.reportProgress({
+          phase: "parsing", currentFile: "", totalFiles: files.length,
+          processedFiles: 0, percentage: 9,
+          message: `Local runtime: ${this.localRuntime.contextWindow} context tokens, ${this.localRuntime.concurrency} parallel request(s), thinking: ${this.localRuntime.thinking ?? "runtime default"}.`,
+        });
+      }
 
       const fileTasks = this.prepareFileDocumentationTasks(
         files,
@@ -383,6 +408,10 @@ export class DocGeneratorService {
           provider: this.aiProvider,
           providerName,
           ...mindMapSettings,
+          ...(this.localRuntime ? {
+            maxTokens: this.localRuntime.maxOutputTokens,
+            runtimeFingerprint: this.localRuntime.fingerprint,
+          } : {}),
           contextWindow: options.contextWindow,
           rateLimitDelay: this.resolveRateLimitDelay(options),
           cancellationToken: this.cancellationToken,
@@ -1196,7 +1225,8 @@ export class DocGeneratorService {
               `ETA ${this.formatEta(startedAt, generatedFiles, pendingTasks.length)})...`,
           });
 
-          const jobSections = await this.generateFileDocumentationJob(job);
+          const failedTasks = new Map<number, unknown>();
+          const jobSections = await this.generateFileDocumentationJob(job, failedTasks);
           for (const [taskIndex, section] of jobSections) {
             const task = job.tasks.find((candidate) => candidate.index === taskIndex);
             if (!task) {
@@ -1208,6 +1238,12 @@ export class DocGeneratorService {
               section,
               generatedAt: new Date().toISOString(),
             };
+          }
+          for (const task of job.tasks) {
+            if (failedTasks.has(task.index)) {
+              const error = failedTasks.get(task.index);
+              sections[task.index] = this.formatFailedFileDocumentationSection(task.file, error);
+            }
           }
           await this.saveDocumentationCache(docsFolder, documentationCache);
         } catch (error) {
@@ -1322,6 +1358,7 @@ export class DocGeneratorService {
   private createFileDocumentationJobs(
     tasks: PreparedFileDocumentationTask[],
   ): FileDocumentationJob[] {
+    if (this.localRuntime) return this.createLocalFileDocumentationJobs(tasks);
     const jobs: FileDocumentationJob[] = [];
     let batch: PreparedFileDocumentationTask[] = [];
     let batchChars = 0;
@@ -1360,6 +1397,39 @@ export class DocGeneratorService {
     return jobs;
   }
 
+  private createLocalFileDocumentationJobs(
+    tasks: PreparedFileDocumentationTask[],
+  ): FileDocumentationJob[] {
+    const runtime = this.localRuntime!;
+    const jobs: FileDocumentationJob[] = [];
+    let batch: PreparedFileDocumentationTask[] = [];
+    let inputTokens = 0;
+    const flush = () => {
+      if (batch.length) jobs.push({ tasks: batch });
+      batch = [];
+      inputTokens = 0;
+    };
+    for (const task of tasks) {
+      const depth = task.context.depth;
+      const itemTokens = this.aiProvider.getTokenCount(this.formatBatchTaskInput(task)) + 1;
+      const empty = this.buildBatchPrompt(depth, []);
+      const overhead = this.aiProvider.getTokenCount(empty.systemPrompt) +
+        this.aiProvider.getTokenCount(empty.userPrompt);
+      if (batch.length && (batch[0].context.depth !== depth ||
+        !localBatchFits(runtime.contextWindow, runtime.maxOutputTokens,
+          overhead + inputTokens + itemTokens, batch.length + 1, depth))) flush();
+      if (!localBatchFits(runtime.contextWindow, runtime.maxOutputTokens,
+        overhead + itemTokens, 1, depth)) {
+        jobs.push({ tasks: [task] }); // The single-file path handles large inputs.
+        continue;
+      }
+      batch.push(task);
+      inputTokens += itemTokens;
+    }
+    flush();
+    return jobs;
+  }
+
   private batchLimitsForDepth(
     depth: "simple" | "basic" | "standard" | "comprehensive",
   ): { maxFiles: number; maxChars: number } {
@@ -1379,12 +1449,31 @@ export class DocGeneratorService {
 
   private async generateFileDocumentationJob(
     job: FileDocumentationJob,
+    failedTasks: Map<number, unknown>,
   ): Promise<Map<number, string>> {
     if (job.tasks.length === 1) {
       const task = job.tasks[0];
       return new Map([
         [task.index, await this.generateFileDocumentationSection(task)],
       ]);
+    }
+
+    if (this.localRuntime) {
+      // Do not replay the entire batch after a transport failure. Complete
+      // delimited sections are reusable; only missing sections need inference.
+      const sections = await this.generateBatchFileDocumentationSections(job.tasks);
+      for (const task of job.tasks) {
+        if (sections.has(task.index)) continue;
+        this.throwIfCancelled("api", task.file.path);
+        try {
+          sections.set(task.index, await this.generateFileDocumentationSection(task));
+        } catch (error) {
+          this.throwIfCancelled("api", task.file.path);
+          // Preserve and cache successful siblings, never a failure placeholder.
+          failedTasks.set(task.index, error);
+        }
+      }
+      return sections;
     }
 
     try {
@@ -1404,6 +1493,44 @@ export class DocGeneratorService {
     tasks: PreparedFileDocumentationTask[],
   ): Promise<Map<number, string>> {
     const depth = tasks[0].context.depth;
+    const { systemPrompt, userPrompt } = this.buildBatchPrompt(depth, tasks);
+    const result = await this.aiProvider.generateMarkdownFromPrompt({
+      systemPrompt,
+      userPrompt,
+      model: tasks[0].context.model,
+      rateLimitDelay: tasks[0].context.rateLimitDelay,
+      cancellationToken: this.cancellationToken,
+    });
+    const parsed = this.parseBatchDocumentation(result.documentation, tasks);
+
+    if (!this.localRuntime && parsed.size !== tasks.length) {
+      throw new Error(
+        `Batch response returned ${parsed.size}/${tasks.length} file sections`,
+      );
+    }
+
+    const sections = new Map<number, string>();
+    for (const task of tasks) {
+      const body = parsed.get(task.file.path);
+      if (!body) {
+        if (this.localRuntime) continue;
+        throw new Error(`Missing batch section for ${task.file.path}`);
+      }
+      const documentation = task.fileAnalysis
+        ? this.documentationValidator.appendQualityNotes(
+            body,
+            this.documentationValidator.validateFileDocumentation(body, task.fileAnalysis),
+          )
+        : body;
+      sections.set(task.index, this.formatFileDocumentationSection(task.file, documentation));
+    }
+    return sections;
+  }
+
+  private buildBatchPrompt(
+    depth: "simple" | "basic" | "standard" | "comprehensive",
+    tasks: PreparedFileDocumentationTask[],
+  ): { systemPrompt: string; userPrompt: string } {
     const systemPrompt =
       "You are a senior documentation engineer. Generate factual Markdown only. " +
       "Use only real symbols and facts from the supplied source files. " +
@@ -1421,40 +1548,7 @@ export class DocGeneratorService {
       ...tasks.map((task) => this.formatBatchTaskInput(task)),
     ].join("\n");
 
-    const result = await this.aiProvider.generateMarkdownFromPrompt({
-      systemPrompt,
-      userPrompt,
-      model: tasks[0].context.model,
-      rateLimitDelay: tasks[0].context.rateLimitDelay,
-      cancellationToken: this.cancellationToken,
-    });
-    const parsed = this.parseBatchDocumentation(result.documentation, tasks);
-
-    if (parsed.size !== tasks.length) {
-      throw new Error(
-        `Batch response returned ${parsed.size}/${tasks.length} file sections`,
-      );
-    }
-
-    const sections = new Map<number, string>();
-    for (const task of tasks) {
-      const body = parsed.get(task.file.path);
-      if (!body) {
-        throw new Error(`Missing batch section for ${task.file.path}`);
-      }
-      const documentation = task.fileAnalysis
-        ? this.documentationValidator.appendQualityNotes(
-            body,
-            this.documentationValidator.validateFileDocumentation(
-              body,
-              task.fileAnalysis,
-            ),
-          )
-        : body;
-      sections.set(task.index, this.formatFileDocumentationSection(task.file, documentation));
-    }
-
-    return sections;
+    return { systemPrompt, userPrompt };
   }
 
   private batchModeInstructions(
@@ -1755,6 +1849,7 @@ export class DocGeneratorService {
     options: DocGeneratorOptions,
     totalFiles: number,
   ): number {
+    if (this.localRuntime) return Math.min(totalFiles, this.localRuntime.concurrency);
     const configuration = getDocuMintConfiguration();
     const configured =
       options.concurrentRequests ??
@@ -1929,6 +2024,7 @@ export class DocGeneratorService {
   }): string {
     return this.hashJson({
       promptVersion: DocGeneratorService.PROMPT_VERSION,
+      localRuntime: this.localRuntime?.fingerprint,
       providerName: input.providerName,
       model: input.model,
       depth: input.depth,
@@ -2134,6 +2230,7 @@ export class DocGeneratorService {
 
     return this.hashJson({
       promptVersion: DocGeneratorService.PROMPT_VERSION,
+      localRuntime: this.localRuntime?.fingerprint,
       providerName: input.providerName,
       model: input.model,
       depth: input.depth,
@@ -2234,7 +2331,7 @@ export class DocGeneratorService {
           language: "plaintext",
           filePath: "__project_summary__",
           depth,
-          existingContext: projectContext,
+          existingContext: this.localRuntime ? undefined : projectContext,
           rateLimitDelay: this.resolveRateLimitDelay(options),
           cancellationToken: this.cancellationToken,
         };

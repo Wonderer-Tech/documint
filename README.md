@@ -719,3 +719,15 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development rules and regression-test
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+### Local AI runtime settings (Ollama / LM Studio)
+
+The AI mode's local presets obtain the selected model's loaded context before planning requests. Ollama uses its native loopback chat API; current LM Studio uses its native stateless chat API without integrations. The no-AI Local mode and cloud AI settings are unchanged.
+
+- `documint.localContextWindow`: 0 (automatic) follows the loaded context. An explicit positive value can request a larger Ollama context, subject to model and runtime capacity. For an already loaded LM Studio instance, increase its loaded context in LM Studio first if needed.
+- `documint.localMaxTokens`: 0 (automatic) uses remaining context rather than the cloud `maxTokens` ceiling.
+- `documint.localConcurrentRequests`: 0 (automatic) uses advertised LM Studio slots or one Ollama request. Increase only after measuring VRAM and throughput.
+- `documint.localThinking`: false requests no thinking (or the lowest available reasoning level) when the runtime reports support. Older compatibility endpoints use their server-side settings.
+- `documint.localRequestTimeoutMs`: 0 means no inference deadline. Cancel generation to abort requests; optional positive values set a timeout.
+
+Larger contexts consume more memory. Verify `ollama ps` after changing the context; an advertised model maximum is not evidence that the full window fits on your GPU. Prompt budgeting uses approximate token counts and retains response headroom. Older LM Studio endpoints that do not report loaded context require an explicit verified context setting; older Ollama versions without loaded context metadata should be updated. No automatic system service or GPU settings are changed.

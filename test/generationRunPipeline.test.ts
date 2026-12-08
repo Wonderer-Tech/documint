@@ -84,7 +84,7 @@ test("AI and Local runtime use the dedicated DocuMint output directory", () => {
 });
 
 
-test("local provider presets skip metadata fetches but retain request-scoped context overrides", () => {
+test("local provider presets bypass cloud metadata and retain cloud request-scoped overrides", () => {
   const source = readFileSync(
     "src/providers/providerMetadataDecorator.ts",
     "utf-8",
@@ -97,7 +97,7 @@ test("local provider presets skip metadata fetches but retain request-scoped con
   assert.match(source, /localPreset/);
   assert.match(
     source,
-    /providerName === "custom" \|\|\s*localPreset[\s\S]*return;/,
+    /if \(localPreset\) return provider;/,
   );
   assert.match(
     source,

@@ -13,10 +13,7 @@ import {
 } from "./contextWindowPolicy";
 import { generationRunContext } from "../services/generationRunContext";
 import { ModelMetadataService } from "../services/modelMetadataService";
-import {
-  type LocalPresetProviderName,
-  resolveLocalPresetModel,
-} from "./localProviderPolicy";
+import type { LocalPresetProviderName } from "./localProviderPolicy";
 
 type MetadataProviderName = GuardedProviderName | LocalPresetProviderName | "custom";
 
@@ -52,6 +49,10 @@ export function withModelMetadata(
   const localPreset =
     providerName === "ollama" || providerName === "lmstudio";
 
+  // Built-in local providers own their measured context and request policy.
+  // Do not wrap them with the cloud catalogue or override their loaded budget.
+  if (localPreset) return provider;
+
   const metadataService = ModelMetadataService.getInstance(context);
   const resolvedWindows = new Map<string, number>();
   const requestContextWindow = new RequestContextWindowScope();
@@ -71,13 +72,6 @@ export function withModelMetadata(
       return requestedModel?.trim() || configuredModel || CUSTOM_DEFAULT_MODEL;
     }
 
-    if (localPreset) {
-      return resolveLocalPresetModel(
-        requestedModel,
-        configuredModel,
-      );
-    }
-
     if (!isGuardedProviderName(providerName)) {
       return requestedModel?.trim() || configuredModel || "";
     }
@@ -94,8 +88,7 @@ export function withModelMetadata(
     const key = model.toLowerCase();
     if (
       resolvedWindows.has(key) ||
-      providerName === "custom" ||
-      localPreset
+      providerName === "custom"
     ) {
       return;
     }

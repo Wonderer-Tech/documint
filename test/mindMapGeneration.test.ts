@@ -137,6 +137,7 @@ test("provider, model, endpoint, budgets, source and interpretation settings iso
     { temperature: 0.1 },
     { maxTokens: 2_000 },
     { sourceFingerprint: "source-version-two" },
+    { runtimeFingerprint: "local-runtime-changed" },
     { source: { ...source, projectName: "Renamed project" } },
     { source: { ...source, files: source.files.map((file) => ({ ...file, description: { text: "Updated source description", source: "file-comment" } })) } },
   ];

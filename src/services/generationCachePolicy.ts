@@ -98,6 +98,9 @@ function buildSerializedIdentity(
     model: configuration.get<string>("model"),
     documentationDepth: configuration.get<string>("documentationDepth"),
     maxTokens: configuration.get<number>("maxTokens"),
+    localMaxTokens: configuration.get<number>("localMaxTokens"),
+    localContextWindow: configuration.get<number>("localContextWindow"),
+    localThinking: configuration.get<boolean>("localThinking"),
     temperature: configuration.get<number>("temperature"),
     customApiEndpoint: configuration.get<string>("customApiEndpoint"),
   };

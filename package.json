@@ -214,6 +214,36 @@
           "default": 4000,
           "description": "AI mode only: maximum output tokens requested per provider response. Provider and context-window safety limits can reduce this further."
         },
+        "documint.localContextWindow": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "AI mode, Ollama and LM Studio only. 0 discovers the loaded model context. A positive value requests a specific context budget; the runtime/model must support it."
+        },
+        "documint.localMaxTokens": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Local AI only. 0 allows output up to the remaining measured context; a positive value sets an optional output ceiling. Cloud maxTokens is not applied."
+        },
+        "documint.localConcurrentRequests": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 15,
+          "default": 0,
+          "description": "Local AI only. 0 uses advertised LM Studio parallel slots or one Ollama request; positive values request a worker count."
+        },
+        "documint.localThinking": {
+          "type": "boolean",
+          "default": false,
+          "description": "Local AI only. Request thinking when supported. Disabled selects no thinking or the lowest supported reasoning level where available."
+        },
+        "documint.localRequestTimeoutMs": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Local AI only. 0 disables the arbitrary inference timeout; cancellation remains active. Positive milliseconds set an optional timeout."
+        },
         "documint.temperature": {
           "type": "number",
           "minimum": 0,

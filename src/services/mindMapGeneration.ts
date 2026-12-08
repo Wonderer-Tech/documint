@@ -40,6 +40,7 @@ export interface MindMapGenerationOptions {
   endpoint?: string;
   temperature?: number;
   maxTokens?: number;
+  runtimeFingerprint?: string;
   /** Includes source bodies when the caller has them; never persisted verbatim. */
   sourceFingerprint?: string;
   rateLimitDelay?: number;
@@ -179,6 +180,7 @@ function createCacheKey(
     endpoint: options.endpoint ?? "",
     temperature: options.temperature ?? null,
     maxTokens: options.maxTokens ?? null,
+    runtimeFingerprint: options.runtimeFingerprint,
     sourceFingerprint: options.sourceFingerprint ?? "",
     source: options.source,
     prompt,

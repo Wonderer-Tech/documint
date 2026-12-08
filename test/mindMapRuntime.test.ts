@@ -21,6 +21,7 @@ import { hardenGeneratedHtmlForOffline } from "../src/services/htmlOfflineHarden
 import { sanitizeMarkdown } from "../src/services/outputSanitizerCore";
 import { GENERATION_PROMPT_SCHEMA_VERSION } from "../src/services/generationCacheIdentity";
 import { getLocalPresetDefinition } from "../src/providers/localProviderPolicy";
+import { localBatchFits } from "../src/providers/localRuntimePolicy";
 import type { MindMapData } from "../src/services/mindMapModel";
 
 const files: WorkspaceFile[] = [
@@ -121,6 +122,7 @@ function boundary() {
     "./mindMapMarkdown": { renderMindMapMarkdown },
     "./mindMapPolicy": { normalizeMindMapMode },
     "../providers/localProviderPolicy": { getLocalPresetDefinition },
+    "../providers/localRuntimePolicy": { localBatchFits },
     "./htmlOfflineHardening": { hardenGeneratedHtmlForOffline },
     "./outputSanitizerCore": { sanitizeMarkdown },
     // The AI constructor/legacy documentation preparation are intentionally

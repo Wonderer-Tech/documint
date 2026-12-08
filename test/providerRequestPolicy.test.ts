@@ -7,10 +7,10 @@ import {
   normalizeProviderTimeoutMs,
 } from "../src/providers/providerRequestPolicy";
 
-test("provider request timeout defaults stay bounded", () => {
+test("cloud/custom timeouts stay bounded while built-in local inference is cancellable without a deadline", () => {
   assert.equal(CLOUD_PROVIDER_REQUEST_TIMEOUT_MS, 300_000);
   assert.equal(CUSTOM_PROVIDER_REQUEST_TIMEOUT_MS, 120_000);
-  assert.equal(LOCAL_PROVIDER_REQUEST_TIMEOUT_MS, 300_000);
+  assert.equal(LOCAL_PROVIDER_REQUEST_TIMEOUT_MS, 0);
 });
 
 test("provider request timeout normalization rejects invalid values", () => {

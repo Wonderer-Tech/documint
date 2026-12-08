@@ -21,6 +21,9 @@ export interface GenerationCacheSettings {
   model?: string;
   documentationDepth?: string;
   maxTokens?: number;
+  localMaxTokens?: number;
+  localContextWindow?: number;
+  localThinking?: boolean;
   temperature?: number;
   customApiEndpoint?: string;
 }
@@ -35,6 +38,7 @@ export interface GenerationCacheIdentity {
   temperature: number;
   contextWindow: number | null;
   customApiEndpoint: string;
+  localThinking?: boolean;
 }
 
 export function buildGenerationCacheIdentity(
@@ -47,12 +51,15 @@ export function buildGenerationCacheIdentity(
     input.depth,
     settings.documentationDepth,
   );
-  const maxTokens = normalizePositiveInteger(settings.maxTokens, 4000);
+  const localPreset = provider === "ollama" || provider === "lmstudio";
+  const maxTokens = localPreset
+    ? normalizePositiveInteger(settings.localMaxTokens, 0)
+    : normalizePositiveInteger(settings.maxTokens, 4000);
   const temperature = normalizeFiniteNumber(settings.temperature, 0.3);
   const contextWindow =
     Number.isFinite(input.contextWindow) && (input.contextWindow ?? 0) > 0
       ? Math.floor(input.contextWindow!)
-      : null;
+      : localPreset ? normalizePositiveInteger(settings.localContextWindow, 0) || null : null;
   const customApiEndpoint =
     provider === "custom"
       ? input.customApiEndpoint?.trim() ||
@@ -70,6 +77,7 @@ export function buildGenerationCacheIdentity(
     temperature,
     contextWindow,
     customApiEndpoint,
+    ...(localPreset ? { localThinking: settings.localThinking === true } : {}),
   };
 }
 

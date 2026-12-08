@@ -10,6 +10,7 @@ import {
 import { ProviderRequestStartScheduler } from "./providerRequestStartScheduler";
 import { resolveContextOutputTokenBudget } from "./contextOutputBudget";
 import { resolveOutputTokenLimit } from "./outputTokenLimitCore";
+import type { LocalRuntimeInfo } from "./localRuntimePolicy";
 
 export interface AIProvider {
   name: string;
@@ -57,6 +58,13 @@ export abstract class BaseAIProvider implements AIProvider {
   }
 
   public abstract getMaxContextWindow(model?: string): number;
+
+  /** Only the built-in local providers implement runtime preflight. */
+  public async prepareLocalRuntime(
+    _model?: string, _contextWindow?: number, _cancellationToken?: vscode.CancellationToken,
+  ): Promise<LocalRuntimeInfo | undefined> {
+    return undefined;
+  }
 
   /**
    * Maximum tokens the provider will return in a single response.
