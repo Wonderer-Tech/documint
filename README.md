@@ -25,13 +25,13 @@ Explore the codebase on your terms: generate local documentation without a model
 <table>
   <tr>
     <td width="33%" align="center">
-      <a href="#how-it-works"><img src="resources/readme/local-first.svg" alt="Local-first — no API key required; source-grounded output" width="300"></a>
+      <a href="#how-it-works"><img src="resources/readme/local-first.png" alt="Local-first — no API key required; source-grounded output" width="300"></a>
     </td>
     <td width="33%" align="center">
-      <a href="#local-project-map"><img src="resources/readme/project-map.svg" alt="Project map — architecture, entry points, and dependencies" width="300"></a>
+      <a href="#local-project-map"><img src="resources/readme/project-map.png" alt="Project map — architecture, entry points, and dependencies" width="300"></a>
     </td>
     <td width="33%" align="center">
-      <a href="#supported-providers"><img src="resources/readme/optional-ai.svg" alt="Optional AI — local models or cloud APIs when you choose" width="300"></a>
+      <a href="#supported-providers"><img src="resources/readme/optional-ai.png" alt="Optional AI — local models or cloud APIs when you choose" width="300"></a>
     </td>
   </tr>
 </table>
@@ -209,7 +209,7 @@ The project map stays conservative: when a fact is not supported by source evide
 Explore a codebase through a **source-grounded adaptive radial mind map**, from architecture and features down to files and declarations. The Mind Map appears in generated HTML documentation, with a compact outline in Markdown.
 
 <p align="center">
-  <img src="resources/readme/mind-map.svg" width="100%" alt="Illustrative DocuMint radial mind map showing the project core, pages, services, components and data">
+  <img src="resources/readme/mind-map.png" width="100%" alt="Illustrative DocuMint radial mind map showing the project core, pages, services, components and data">
 </p>
 
 *Illustrative SVG preview positioned using DocuMint's radial layout algorithm. Generate and open an HTML report to use the interactive viewer. This feature is currently in development on the Mind Map feature branch, not part of the published 1.0.11 release.*

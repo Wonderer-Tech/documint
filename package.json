@@ -161,7 +161,11 @@
         },
         "documint.mindMapMode": {
           "type": "string",
-          "enum": ["auto", "local", "off"],
+          "enum": [
+            "auto",
+            "local",
+            "off"
+          ],
           "default": "auto",
           "description": "Include an interactive HTML mind map and compact Markdown outline. Automatic uses source facts in Local mode and adds AI concepts with the selected provider in AI mode (one additional request when not cached). Source only never adds an AI request.",
           "enumDescriptions": [
@@ -424,10 +428,15 @@
   "devDependencies": {
     "@types/node": "^20.11.0",
     "@types/vscode": "^1.110.0",
-    "@vscode/vsce": "^3.8.0",
+    "@vscode/vsce": "^4.1.1",
     "axios": "^1.16.1",
     "esbuild": "^0.28.0",
-    "marked": "^17.0.5",
+    "marked": "^18.4.1",
     "typescript": "^5.3.3"
+  },
+  "overrides": {
+    "@vscode/vsce": {
+      "minimatch": "11.0.11"
+    }
   }
 }

@@ -42,7 +42,6 @@ test-results/**
 test-reports/**
 
 # README-only media is loaded from the public repository, not the VSIX
-resources/readme/mind-map.svg
 resources/demo.gif
 resources/screenshot1.png
 resources/s2.png
@@ -68,3 +67,13 @@ desktop.ini
 *.bak
 *.backup
 *.old
+resources/readme/local-first.png
+resources/readme/project-map.png
+resources/readme/optional-ai.png
+resources/readme/mind-map.png
+integrations/**
+plugins/**
+**/node_modules/**
+*.zip
+**/__pycache__/**
+resources/readme/*.svg
