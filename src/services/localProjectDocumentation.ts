@@ -15,6 +15,8 @@ export interface LocalProjectDocumentationInput {
 
 export interface LocalProjectDocumentationRenderOptions {
   surface?: "markdown" | "html";
+  /** Hybrid mode reuses the factual overview without claiming AI is absent. */
+  provenance?: "hybrid";
 }
 
 /**
@@ -40,9 +42,11 @@ export function renderLocalProjectDocumentationFromModel(
   }
 
   const sections: string[] = [
-    `# ${escapeHeading(model.projectName)} — Local Documentation`,
+    `# ${escapeHeading(model.projectName)} — ${options.provenance === "hybrid" ? "Documentation" : "Local Documentation"}`,
     "",
-    "> Generated entirely from static source analysis. No AI inference, model, API key, or external provider is used.",
+    options.provenance === "hybrid"
+      ? "> Project overview and structural facts are generated from source analysis. Local AI adds separately labeled semantic analysis to executable or uncertain files."
+      : "> Generated entirely from static source analysis. No AI inference, model, API key, or external provider is used.",
   ];
 
   if (surface === "markdown") {
@@ -163,7 +167,7 @@ export function renderLocalProjectDocumentationFromModel(
     sections.push("", "## Undocumented files", "", undocumented);
   }
 
-  if (surface === "markdown") {
+  if (surface === "markdown" && options.provenance !== "hybrid") {
     sections.push(
       "",
       "## Source Tree",

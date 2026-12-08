@@ -10,7 +10,7 @@ import {
 import { ProviderRequestStartScheduler } from "./providerRequestStartScheduler";
 import { resolveContextOutputTokenBudget } from "./contextOutputBudget";
 import { resolveOutputTokenLimit } from "./outputTokenLimitCore";
-import type { LocalRuntimeInfo } from "./localRuntimePolicy";
+import type { LocalRuntimeInfo, LocalInferenceMetrics } from "./localRuntimePolicy";
 
 export interface AIProvider {
   name: string;
@@ -58,6 +58,9 @@ export abstract class BaseAIProvider implements AIProvider {
   }
 
   public abstract getMaxContextWindow(model?: string): number;
+
+  /** Actual usage, where available; cloud and custom providers are unchanged. */
+  public getLocalInferenceMetrics(): LocalInferenceMetrics | undefined { return undefined; }
 
   /** Only the built-in local providers implement runtime preflight. */
   public async prepareLocalRuntime(

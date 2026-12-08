@@ -41,6 +41,7 @@ import "./localProviderDiscovery.test";
 import "./localProviderPolicy.test";
 import "./localProviderRuntime.test";
 import "./localRuntimePolicy.test";
+import "./hybridLocalAi.test";
 import "./localReadmeFacts.test";
 import "./localSecurityFacts.test";
 import "./localSelfAudit.test";

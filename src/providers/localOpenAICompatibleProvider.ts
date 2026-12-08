@@ -15,7 +15,8 @@ import {
   type LocalRuntimeInfo, record, records, positiveInteger, ollamaLoadedContext,
   ollamaModelContext, ollamaThinking, lmStudioThinking, selectLmStudioModel,
   resolveLocalContext, resolveLocalOutputLimit, resolveLocalConcurrency,
-  resolveLocalTimeout, parseNativeLocalResponse,
+  resolveLocalTimeout, parseNativeLocalResponse, emptyLocalInferenceMetrics,
+  recordLocalInference, type LocalInferenceMetrics,
 } from "./localRuntimePolicy";
 
 const OLLAMA = "http://127.0.0.1:11434";
@@ -43,6 +44,9 @@ export class LocalOpenAICompatibleProvider extends BaseAIProvider {
   private runtime?: LocalRuntimeInfo;
   private preparation?: Promise<LocalRuntimeInfo>;
   private preparedModel?: string;
+  private readonly inferenceMetrics = emptyLocalInferenceMetrics();
+
+  public getLocalInferenceMetrics(): LocalInferenceMetrics { return { ...this.inferenceMetrics }; }
 
   constructor(context: vscode.ExtensionContext, provider: LocalPresetProviderName) {
     super(context);
@@ -234,6 +238,9 @@ export class LocalOpenAICompatibleProvider extends BaseAIProvider {
         ...(thinking !== undefined ? { reasoning: thinking } : {}),
       };
     }
+    const started = Date.now();
+    let data: unknown;
+    let failed = true;
     try {
       const response = await runProviderRequestWithRetry(
         () => axios.post(endpoint, body, {
@@ -243,12 +250,16 @@ export class LocalOpenAICompatibleProvider extends BaseAIProvider {
         // Do not automatically repeat potentially minutes of local GPU work.
         { signal: params.signal, maxRetries: 0 },
       );
+      data = response.data;
       const parsed = transport === "lmstudio-compatible"
-        ? parseOpenAICompatibleResponse(response.data, definition.label)
-        : parseNativeLocalResponse(response.data, transport);
+        ? parseOpenAICompatibleResponse(data, definition.label)
+        : parseNativeLocalResponse(data, transport);
+      failed = false;
       return { ...parsed, model: params.model };
     } catch (error) {
       throw normalizeProviderRequestError(error, definition.label, false);
+    } finally {
+      recordLocalInference(this.inferenceMetrics, transport, data, Date.now() - started, failed);
     }
   }
 

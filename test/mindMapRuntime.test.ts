@@ -15,13 +15,15 @@ import * as mindMapGeneration from "../src/services/mindMapGeneration";
 import * as localCache from "../src/services/localDocumentationCache";
 import { renderMindMapMarkdown } from "../src/services/mindMapMarkdown";
 import { normalizeMindMapMode } from "../src/services/mindMapPolicy";
-import { escapeRawHtmlOutsideMarkdownCode } from "../src/services/markdownEscaping";
+import { escapeRawHtmlOutsideMarkdownCode, escapeMarkdownPlainText } from "../src/services/markdownEscaping";
+import { renderLocalFileDocumentationFromModel } from "../src/services/localFileDocumentation";
+import { renderLocalProjectDocumentationFromModel } from "../src/services/localProjectDocumentation";
+import * as hybridLocalAi from "../src/services/hybridLocalAi";
 import { sanitizeRenderedMarkdownUrls } from "../src/services/htmlMarkdownSafety";
 import { hardenGeneratedHtmlForOffline } from "../src/services/htmlOfflineHardening";
 import { sanitizeMarkdown } from "../src/services/outputSanitizerCore";
 import { GENERATION_PROMPT_SCHEMA_VERSION } from "../src/services/generationCacheIdentity";
 import { getLocalPresetDefinition } from "../src/providers/localProviderPolicy";
-import { localBatchFits } from "../src/providers/localRuntimePolicy";
 import type { MindMapData } from "../src/services/mindMapModel";
 
 const files: WorkspaceFile[] = [
@@ -116,13 +118,15 @@ function boundary() {
     "./localDocumentationDocument": { buildLocalDocumentationDocument },
     "./localDocumentationCache": localCache,
     "./generationCacheIdentity": { GENERATION_PROMPT_SCHEMA_VERSION },
-    "./markdownEscaping": { escapeRawHtmlOutsideMarkdownCode },
+    "./markdownEscaping": { escapeRawHtmlOutsideMarkdownCode, escapeMarkdownPlainText },
+    "./localFileDocumentation": { renderLocalFileDocumentationFromModel },
+    "./localProjectDocumentation": { renderLocalProjectDocumentationFromModel },
+    "./hybridLocalAi": hybridLocalAi,
     "./htmlMarkdownSafety": { sanitizeRenderedMarkdownUrls },
     "./mindMapGeneration": mindMapGeneration,
     "./mindMapMarkdown": { renderMindMapMarkdown },
     "./mindMapPolicy": { normalizeMindMapMode },
     "../providers/localProviderPolicy": { getLocalPresetDefinition },
-    "../providers/localRuntimePolicy": { localBatchFits },
     "./htmlOfflineHardening": { hardenGeneratedHtmlForOffline },
     "./outputSanitizerCore": { sanitizeMarkdown },
     // The AI constructor/legacy documentation preparation are intentionally
@@ -272,4 +276,63 @@ test("Local generator honors configured map visibility and invalidates then reus
   await generator.generateDocumentation(workspace, { outputFormat: "both", mindMapMode: "auto" });
   assert.equal(mapFromHtml(state.storage)?.local.mappedFileCount, 2, "explicit run visibility must override the disabled setting");
   assert.equal(state.storage.has(outputDirectory + mindMapGeneration.MIND_MAP_CACHE_FILE), false);
+});
+
+test("hybrid local run uses CPU overview, preserves every file, retries only missing semantics and caches successful sections", async () => {
+  const state = boundary();
+  const inputFiles: WorkspaceFile[] = [...files,
+    { path: "config.json", language: "json", content: '{"enabled":true}' },
+  ];
+  const calls: Array<{ userPrompt: string; maxTokens: number }> = [];
+  const progress: string[] = [];
+  const runtime = {
+    provider: "ollama", model: "test-model", requestModel: "test-model",
+    contextWindow: 16384, maxOutputTokens: 16384, concurrency: 1,
+    timeoutMs: 0, transport: "ollama", thinking: false, temperature: 0.2, fingerprint: "fixture-runtime",
+  };
+  const provider = {
+    name: "ollama", isLocal: true,
+    async prepareLocalRuntime() { return runtime; },
+    getMaxContextWindow: () => runtime.contextWindow,
+    getTokenCount: (text: string) => Math.ceil(text.length / 4),
+    getLocalInferenceMetrics: () => undefined,
+    async generateDocumentation() { throw new Error("Legacy full AI must not be called by hybrid"); },
+    async generateMarkdownFromPrompt(params: { userPrompt: string; maxTokens: number }) {
+      calls.push(params);
+      const ids = [...params.userPrompt.matchAll(/^FILE (\d+):/gm)].map(match => Number(match[1]));
+      assert.ok(ids.length > 0, "overview must not make an inference request");
+      // First batch intentionally loses one section. Its completed sibling
+      // must survive, and the next request must include only the missing file.
+      const returned = calls.length === 1 ? ids.slice(0, 1) : ids;
+      return {
+        documentation: returned.map(id => `<!-- DOCUMINT_SEMANTIC_START:${id} -->\nBehavior ${id}.\n<!-- DOCUMINT_SEMANTIC_END:${id} -->`).join("\n"),
+        tokensUsed: 10, model: "test-model",
+      };
+    },
+  };
+  state.dependencies["../providers/providerFactory"] = {
+    ProviderFactory: { resolveProviderName: () => "ollama", create: () => provider },
+  };
+  const exports = runtimeModule("src/services/docGeneratorBase.ts", state.dependencies);
+  const generator = Object.create(exports.DocGeneratorService.prototype);
+  generator.context = {};
+  generator.scanner = { scanWorkspace: async () => inputFiles };
+  generator.sourceAnalyzer = new SourceAnalyzer();
+  generator.ensureDocumentationAssets = async () => ({});
+  generator.setCancellationToken(state.token);
+  generator.setProgressCallback((event: { message: string }) => progress.push(event.message));
+  const options = { provider: "ollama", model: "test-model", contextWindow: 16384, mindMapMode: "off", outputFormat: "both" };
+  const paths = await generator.generateDocumentation(workspace, options);
+  assert.equal(calls.length, 2);
+  assert.doesNotMatch(calls.map(call => call.userPrompt).join("\n"), /config\.json|VERIFIED CONTEXT/);
+  assert.equal([...calls[1].userPrompt.matchAll(/^FILE (\d+):/gm)].length, 1);
+  const markdown = state.storage.get(paths.markdown)!.toString("utf8");
+  for (const file of inputFiles) assert.ok(markdown.includes("# " + file.path), file.path);
+  assert.match(markdown, /Verified source facts/);
+  assert.match(markdown, /AI semantic analysis/);
+  assert.match(markdown, /Valid JSON data/);
+  assert.match(markdown, /Exported API/);
+  assert.ok(progress.some(message => message.includes("CPU (no AI request)")));
+  await generator.generateDocumentation(workspace, options);
+  assert.equal(calls.length, 2, "same source and runtime must reuse semantic cache");
 });

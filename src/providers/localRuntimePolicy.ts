@@ -159,3 +159,45 @@ export function parseNativeLocalResponse(
   if (!documentation) throw new Error("Local model returned no final documentation content.");
   return { documentation, tokensUsed: (positiveInteger(input) ?? 0) + (positiveInteger(output) ?? 0) };
 }
+
+export interface LocalInferenceMetrics {
+  requests: number;
+  failed: number;
+  reportedRequests: number;
+  inputTokens: number;
+  outputTokens: number;
+  elapsedMs: number;
+  decodeMs: number;
+  decodeTokens: number;
+}
+
+export function emptyLocalInferenceMetrics(): LocalInferenceMetrics {
+  return { requests: 0, failed: 0, reportedRequests: 0, inputTokens: 0, outputTokens: 0, elapsedMs: 0, decodeMs: 0, decodeTokens: 0 };
+}
+
+export function recordLocalInference(
+  metrics: LocalInferenceMetrics, transport: LocalRuntimeInfo["transport"],
+  data: unknown, elapsedMs: number, failed: boolean,
+): void {
+  metrics.requests++;
+  metrics.elapsedMs += Math.max(0, elapsedMs);
+  if (failed) metrics.failed++;
+  const root = record(data);
+  const stats = record(root?.stats);
+  const usage = record(root?.usage);
+  const rawInput = transport === "ollama" ? root?.prompt_eval_count :
+    transport === "lmstudio-native" ? stats?.input_tokens : usage?.prompt_tokens;
+  const rawOutput = transport === "ollama" ? root?.eval_count :
+    transport === "lmstudio-native" ? stats?.total_output_tokens : usage?.completion_tokens;
+  const valid = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  if (valid(rawInput) && valid(rawOutput)) {
+    metrics.reportedRequests++;
+    metrics.inputTokens += rawInput;
+    metrics.outputTokens += rawOutput;
+  }
+  if (transport === "ollama" && valid(rawOutput) &&
+      typeof root?.eval_duration === "number" && Number.isFinite(root.eval_duration) && root.eval_duration > 0) {
+    metrics.decodeMs += root.eval_duration / 1_000_000;
+    metrics.decodeTokens += rawOutput;
+  }
+}
