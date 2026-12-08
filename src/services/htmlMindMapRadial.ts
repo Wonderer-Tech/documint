@@ -20,11 +20,11 @@ function mindMapRadialPositions(root, width, height, palette) {
     if (!node.children.length) return;
     // At each level blend equal allocation with descendant weight. Very large
     // modules get room without completely starving small modules.
-    var values = node.children.map(function (child) { return weights.get(child.id); });
+    var values = node.children.map(function (child) { return Math.sqrt(weights.get(child.id)); });
     var total = values.reduce(function (n, value) { return n + value; }, 0);
     var cursor = start;
     node.children.forEach(function (child, index) {
-      var childSpan = span * (.18 / values.length + .82 * values[index] / total);
+      var childSpan = span * (.35 / values.length + .65 * values[index] / total);
       var angle = cursor + childSpan / 2;
       var childColor = depth === 1 ? palette[index % palette.length] : color;
       var point = { x: 0, y: 0, angle: angle, side: Math.cos(angle) < 0 ? -1 : 1, depth: depth, color: childColor };

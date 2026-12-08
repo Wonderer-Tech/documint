@@ -35,7 +35,7 @@ export function renderMindMapFragments(
     markup: `
 <section class="dm-mindmap" id="documint-mind-map" aria-labelledby="dm-mm-title">
   <div class="dm-mm-heading">
-    <div><p class="dm-mm-eyebrow">Explore the project</p><h2 id="dm-mm-title">Mind map</h2><p class="dm-mm-subtitle">Follow an idea to the code behind it.</p></div>
+    <div><p class="dm-mm-eyebrow">Explore the project</p><h2 id="dm-mm-title">Mind map</h2><p class="dm-mm-subtitle">Explore architecture, trace dependencies and follow ideas to their source.</p></div>
     <div class="dm-mm-views" role="group" aria-label="Mind map view">
       <button type="button" data-mm-view="local" aria-pressed="${data.ai ? "false" : "true"}">Source map</button>
       ${data.ai ? '<button type="button" data-mm-view="ai" aria-pressed="true">AI concepts</button>' : ""}
@@ -45,9 +45,9 @@ export function renderMindMapFragments(
   ${data.notice ? `<p class="dm-mm-notice">${escapeHtml(data.notice)}</p>` : ""}
   <div class="dm-mm-toolbar" aria-label="Mind map controls">
     <div class="dm-mm-search-wrap"><label class="dm-mm-sr" for="dm-mm-search">Search map nodes, source files and symbols</label><input id="dm-mm-search" type="search" placeholder="Find an idea, file or symbol…" autocomplete="off" spellcheck="false"><span class="dm-mm-search-count" id="dm-mm-search-count" aria-live="polite"></span><button type="button" data-mm-action="previous" aria-label="Previous search result" disabled>↑</button><button type="button" data-mm-action="next" aria-label="Next search result" disabled>↓</button></div>
-    <div class="dm-mm-actions dm-mm-layouts" role="group" aria-label="Map layout"><button type="button" data-mm-layout="radial" aria-pressed="true">Radial</button><button type="button" data-mm-layout="tree" aria-pressed="false">Tree</button><button type="button" data-mm-action="dependencies" aria-pressed="false">Dependencies</button><button type="button" data-mm-action="focus">Focus</button></div>
+    <div class="dm-mm-actions dm-mm-layouts" role="group" aria-label="Map layout"><span class="dm-mm-control-label" aria-hidden="true">View</span><button type="button" data-mm-layout="radial" aria-pressed="true">Radial</button><button type="button" data-mm-layout="tree" aria-pressed="false">Tree</button><button type="button" data-mm-action="dependencies" aria-pressed="false">Dependencies</button><button type="button" data-mm-action="focus">Focus</button></div>
     <div class="dm-mm-actions" role="group" aria-label="Branch controls"><button type="button" data-mm-action="expand">Expand all</button><button type="button" data-mm-action="collapse">Overview</button><button type="button" data-mm-action="fullscreen" aria-pressed="false">Fullscreen</button></div>
-    <div class="dm-mm-actions" role="group" aria-label="Download current map view"><button type="button" data-mm-action="svg" title="Download the visible branches as a vector image">SVG</button><button type="button" data-mm-action="png" title="Download the visible branches as an image">PNG</button></div>
+    <div class="dm-mm-actions dm-mm-downloads" role="group" aria-label="Download current map view"><span class="dm-mm-control-label" aria-hidden="true">Export</span><button type="button" data-mm-action="svg" title="Download the visible branches as a vector image">SVG</button><button type="button" data-mm-action="png" title="Download the visible branches as an image">PNG</button></div>
   </div>
   <div class="dm-mm-navigation"><div class="dm-mm-actions"><button type="button" data-mm-action="back" disabled aria-label="Previous focus">← Back</button><button type="button" data-mm-action="home" disabled>Project</button><span id="dm-mm-breadcrumb" aria-live="polite"></span></div><span id="dm-mm-detail-level">Overview</span></div>
   <div class="dm-mm-legend" id="dm-mm-legend" hidden><span data-mm-key="selected">Selected</span><span data-mm-key="uses">Uses</span><span data-mm-key="used-by">Used by</span><span data-mm-key="indirect">Indirect</span><span data-mm-key="cycle">Cycle</span><span data-mm-key="both">Both directions</span></div>

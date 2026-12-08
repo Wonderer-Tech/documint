@@ -311,6 +311,19 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
     function draw() {
       layout();
       world.replaceChildren();
+      var guideLayer = vector('g', { 'aria-hidden': 'true', class: 'dm-mm-guide-layer' });
+      if (layoutMode === 'radial') {
+        var radii = new Set();
+        positions.forEach(function (point) { if (point.radius) radii.add(point.radius); });
+        radii.forEach(function (radius) {
+          // Guides never increase the fit bounds or affect exported framing.
+          if (-radius >= sceneBounds.x && radius <= sceneBounds.x + sceneBounds.width &&
+              -radius >= sceneBounds.y && radius <= sceneBounds.y + sceneBounds.height) {
+            guideLayer.appendChild(vector('circle', { class: 'dm-mm-ring', cx: 0, cy: 0, r: radius }));
+          }
+        });
+      }
+      world.appendChild(guideLayer);
       var edgeLayer = vector('g', { 'aria-hidden': 'true' });
       visibleNodes.forEach(function (node) {
         var parentId = parentById.get(node.id);
@@ -333,6 +346,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       visibleNodes.forEach(function (node) {
         var point = positions.get(node.id), parent = node.id === activeRoot.id ? null : nodes.get(parentById.get(node.id));
         var group = vector('g', {
+          'data-mm-kind': node.id === activeRoot.id ? 'project' : node.kind,
           class: 'dm-mm-node' + (node.id === activeRoot.id ? ' dm-mm-root' : '') + (matchIds.indexOf(node.id) >= 0 ? ' dm-mm-match' : ''),
           'data-mm-node': node.id, transform: 'translate(' + point.x + ' ' + point.y + ')',
           role: 'treeitem', tabindex: node.id === selected ? '0' : '-1',
@@ -341,9 +355,10 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
           'aria-posinset': parent ? parent.children.indexOf(node) + 1 : 1,
         });
         if (node.children.length) group.setAttribute('aria-expanded', String(!collapsed.has(node.id)));
+        group.style.setProperty('--mm-branch', point.color);
         group.appendChild(vector('title', {}, node.label));
-        group.appendChild(vector('rect', { class: 'dm-mm-node-body', x: -nodeWidth / 2, y: -nodeHeight / 2, width: nodeWidth, height: nodeHeight, rx: 12, stroke: point.color }));
-        group.appendChild(vector('rect', { x: -nodeWidth / 2 + 12, y: -20, width: 3, height: 40, rx: 1.5, fill: point.color, opacity: '.8' }));
+        group.appendChild(vector('rect', { class: 'dm-mm-node-body', x: -nodeWidth / 2, y: -nodeHeight / 2, width: nodeWidth, height: nodeHeight, rx: node.id === activeRoot.id ? 22 : 12, stroke: point.color }));
+        group.appendChild(vector('rect', { class: 'dm-mm-node-stripe', x: -nodeWidth / 2 + 9, y: -18, width: 4, height: 36, rx: 2, fill: point.color, opacity: '.9' }));
         var label = vector('text', { class: 'dm-mm-node-label', x: -nodeWidth / 2 + 24, y: -10, 'aria-hidden': 'true' });
         var lines = shortLines(node.label);
         lines.forEach(function (line, index) { label.appendChild(vector('tspan', { x: -nodeWidth / 2 + 24, y: lines.length === 1 ? -5 : -13 + index * 14 }, line)); });
@@ -375,7 +390,8 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
     }
     function updateTransform() {
       world.setAttribute('transform', 'translate(' + panX + ' ' + panY + ') scale(' + scale + ')');
-      zoomValue.textContent = Math.round(scale * 100) + '%';
+      var percent = scale * 100;
+      zoomValue.textContent = (percent < 1 ? percent.toFixed(2) : percent < 10 ? percent.toFixed(1) : Math.round(percent)) + '%';
     }
     function measureViewport() {
       viewportWidth = Math.max(1, stage.clientWidth); viewportHeight = Math.max(1, stage.clientHeight);
@@ -390,7 +406,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       panX = viewportWidth / 2 - (sceneBounds.x + sceneBounds.width / 2) * scale;
       panY = (viewportHeight - 45) / 2 - (sceneBounds.y + sceneBounds.height / 2) * scale;
       if (readable === true && viewportWidth < 520 && scale < .85) {
-        var point = positions.get(selected) || positions.get(currentTree.root.id);
+        var point = positions.get(selected) || positions.get(activeRoot.id);
         scale = .85; panX = viewportWidth / 2 - point.x * scale; panY = (viewportHeight - 45) / 2 - point.y * scale;
       }
       updateTransform();
@@ -599,7 +615,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       var margin = 30, header = 65, width = Math.max(760, Math.ceil(sceneBounds.width + margin * 2)), height = Math.ceil(sceneBounds.height + margin * 2 + header);
       var clone = world.cloneNode(true); clone.removeAttribute('transform');
       var originalElements = world.querySelectorAll('*'), clonedElements = clone.querySelectorAll('*');
-      var attributes = ['fill', 'stroke', 'stroke-width', 'font-family', 'font-size', 'font-weight', 'opacity'];
+      var attributes = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'font-family', 'font-size', 'font-weight', 'opacity'];
       clonedElements.forEach(function (item, index) {
         var style = getComputedStyle(originalElements[index]);
         attributes.forEach(function (property) { var value = style.getPropertyValue(property); if (value) item.setAttribute(property, value); });

@@ -102,3 +102,13 @@ test("mind map data errors are isolated and leave a useful source fallback", () 
   assert.ok(rendered.markup.includes("<noscript>"));
   assert.ok(rendered.markup.includes("Source files"));
 });
+
+test("radial viewer exposes the polished layout controls and accessible dependency legend", () => {
+  const rendered = renderMindMapFragments(fixture());
+  assert.match(rendered.markup, /data-mm-layout="radial" aria-pressed="true"/);
+  assert.match(rendered.markup, /data-mm-layout="tree"/);
+  assert.match(rendered.markup, /id="dm-mm-legend" hidden/);
+  assert.match(rendered.styles, /\.dm-mm-ring/);
+  assert.match(rendered.styles, /data-mm-kind="project"/);
+  assert.match(rendered.script, /stroke-dasharray/);
+});
