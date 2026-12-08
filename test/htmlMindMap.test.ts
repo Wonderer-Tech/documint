@@ -103,12 +103,14 @@ test("mind map data errors are isolated and leave a useful source fallback", () 
   assert.ok(rendered.markup.includes("Source files"));
 });
 
-test("radial viewer exposes the polished layout controls and accessible dependency legend", () => {
+test("the original tree is the only layout and dependency inspection stays available", () => {
   const rendered = renderMindMapFragments(fixture());
-  assert.match(rendered.markup, /data-mm-layout="radial" aria-pressed="true"/);
-  assert.match(rendered.markup, /data-mm-layout="tree"/);
+  assert.doesNotMatch(rendered.markup, /data-mm-layout=/);
+  assert.doesNotMatch(rendered.styles, /\.dm-mm-ring/);
+  assert.doesNotMatch(rendered.script, /mindMapRadialPositions|layoutMode|semanticZoom/);
+  assert.match(rendered.script, /mindMapTreeLayout\(activeRoot, collapsed,/);
   assert.match(rendered.markup, /id="dm-mm-legend" hidden/);
-  assert.match(rendered.styles, /\.dm-mm-ring/);
+  assert.match(rendered.markup, /data-mm-action="dependencies"/);
   assert.match(rendered.styles, /data-mm-kind="project"/);
   assert.match(rendered.script, /stroke-dasharray/);
 });

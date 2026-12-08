@@ -184,7 +184,7 @@ Both modes save their rendered documentation under `documint/`.
 
 ## Local Project Map
 
-Explore the same source model visually in the [Interactive Mind Map](#interactive-mind-map), including adaptive radial and tree layouts.
+Explore the same source model visually in the [Interactive Mind Map](#interactive-mind-map), using the original two-sided tree layout.
 
 The Local Project Map is designed around real developer questions rather than a fixed list of generic documentation sections:
 
@@ -206,20 +206,16 @@ The project map stays conservative: when a fact is not supported by source evide
 
 ## Interactive Mind Map
 
-Explore a codebase through a **source-grounded adaptive radial mind map**, from architecture and features down to files and declarations. The Mind Map appears in generated HTML documentation, with a compact outline in Markdown.
+Explore a codebase through a **source-grounded interactive tree mind map**, from architecture and features down to files and declarations. The Mind Map appears in generated HTML documentation, with a compact outline in Markdown.
 
-<p align="center">
-  <img src="resources/readme/mind-map.png" width="100%" alt="Illustrative DocuMint radial mind map showing the project core, pages, services, components and data">
-</p>
-
-*Illustrative SVG preview positioned using DocuMint's radial layout algorithm. Generate and open an HTML report to use the interactive viewer. This feature is currently in development on the Mind Map feature branch, not part of the published 1.0.11 release.*
+Generate and open an HTML report to explore the interactive tree. This feature is currently in development on the Mind Map feature branch, not part of the published 1.0.11 release.
 
 | Feature | What it does |
 | --- | --- |
 | **Source Map** | Deterministic modules and files from the canonical source model; no AI request in Local mode. |
 | **AI Concepts** | Semantic feature and responsibility grouping from your selected provider, with checked file, symbol and line references. |
-| **Adaptive radial + tree** | Weighted angular sectors, collision-safe card spacing, stable branch positions and an alternative tree layout. |
-| **Semantic detail** | Reveal deeper branches with zoom or the explicit Detail selector; focus on a file to explore declarations and dependencies. |
+| **Tree layout** | The original centered project with balanced left/right hierarchical branches, aligned depth columns and compact visible rows. |
+| **Semantic detail** | Reveal deeper branches with the explicit Detail selector; focus on a file to explore declarations and dependencies. Zoom controls only the camera. |
 | **Focus navigation** | Double-click or choose Focus; use Back/Project. Open even files found outside the bounded map from the inspector. |
 | **Dependency isolation** | Highlight verified direct, reverse, indirect and cyclic relationships; unrelated nodes are dimmed. |
 | **Readable page labels** | Route-derived names such as `Home`, `About Us` and `Products / ID`; exact source paths remain in the inspector. |

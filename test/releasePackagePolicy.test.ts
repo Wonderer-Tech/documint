@@ -54,7 +54,6 @@ test("README-only media stays out of VSIX while runtime icons remain packageable
   const readme = readFileSync(join(process.cwd(), "README.md"), "utf8");
 
   for (const media of [
-    "resources/readme/mind-map.png",
     "resources/demo.gif",
     "resources/screenshot1.png",
     "resources/s2.png",
@@ -108,8 +107,8 @@ test("README-only media stays out of VSIX while runtime icons remain packageable
     );
   }
 
-  assert.ok(existsSync(join(process.cwd(), "resources/readme/mind-map.png")));
-  assert.match(readme, /src="resources\/readme\/mind-map\.png"/);
+  assert.match(readme, /source-grounded interactive tree mind map/);
+  assert.doesNotMatch(readme, /resources\/readme\/mind-map\.(?:png|svg)/);
   assert.match(readme, /`documint\/documentation\.md`/);
   assert.match(readme, /`documint\/documentation\.html`/);
   assert.doesNotMatch(readme, /`docs\/documentation\.(?:md|html)`/);

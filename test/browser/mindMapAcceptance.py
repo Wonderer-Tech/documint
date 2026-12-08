@@ -59,13 +59,12 @@ with sync_playwright() as playwright:
                 print("PASS: hostile mind-map strings remain inert")
                 continue
 
-            # Adaptive radial is the default. Switching layouts retains source identity.
-            expect(host.locator('[data-mm-layout="radial"]')).to_have_attribute("aria-pressed", "true")
-            host.locator('[data-mm-layout="tree"]').click()
-            expect(host.locator('[data-mm-layout="tree"]')).to_have_attribute("aria-pressed", "true")
+            # Tree layout is the sole default. Every non-root card sits in a horizontal depth column.
+            assert host.locator('[data-mm-layout]').count() == 0
+            assert host.locator('.dm-mm-ring').count() == 0
             assert nodes.count() == initial
-            host.locator('[data-mm-layout="radial"]').click()
-            expect(host.locator('[data-mm-layout="radial"]')).to_have_attribute("aria-pressed", "true")
+            expect(host.locator('.dm-mm-root')).to_have_attribute("transform", "translate(0 0)")
+            assert nodes.evaluate_all("nodes => nodes.every(n => Number.isInteger(n.transform.baseVal.getItem(0).matrix.e / 284))")
             host.locator('[data-mm-action="dependencies"]').click()
             expect(host.locator('#dm-mm-legend')).to_be_visible()
             host.locator('[data-mm-action="dependencies"]').click()
@@ -82,10 +81,13 @@ with sync_playwright() as playwright:
 
             host.locator('[data-mm-action="collapse"]').click()
             overview = nodes.count()
-            before_positions = host.locator('[data-mm-node]').evaluate_all("nodes => Object.fromEntries(nodes.map(n => [n.dataset.mmNode,n.getAttribute('transform')]))")
             host.locator('[data-mm-action="expand"]').click()
-            after_positions = host.locator('[data-mm-node]').evaluate_all("nodes => Object.fromEntries(nodes.map(n => [n.dataset.mmNode,n.getAttribute('transform')]))")
-            assert all(after_positions[key] == value for key, value in before_positions.items()), "Radial branch positions must not move when expanded"
+            # Expanded trees may reflow rows, but depth columns and card clearance remain valid.
+            assert nodes.evaluate_all("""nodes => {
+                const points = nodes.map(n => n.transform.baseVal.getItem(0).matrix);
+                return points.every((a,i) => Number.isInteger(a.e / 284) &&
+                    points.slice(i+1).every(b => Math.abs(a.e-b.e) >= 216 || Math.abs(a.f-b.f) >= 70));
+            }""")
             assert nodes.count() > overview
             tree = page.locator("#dm-mindmap-data").evaluate("e => { const d=JSON.parse(e.textContent); return d.ai || d.local; }")
             assert nodes.count() == tree["nodeCount"]
@@ -149,8 +151,11 @@ with sync_playwright() as playwright:
                 expect(host.locator('#dm-mm-breadcrumb')).to_contain_text("credentials.ts")
                 expect(host.locator('.dm-mm-root')).to_have_attribute("transform", "translate(0 0)")
                 expect(host.locator('[data-mm-action="back"]')).to_be_enabled()
+                focused_count = nodes.count()
                 host.locator('[data-mm-action="zoom-in"]').click()
                 host.locator('[data-mm-action="zoom-in"]').click()
+                assert nodes.count() == focused_count, "Tree zoom must not change branch expansion"
+                host.locator('#dm-mm-depth').select_option('2')
                 expect(host.locator('[data-mm-node]', has_text="readKey")).to_have_count(1)
                 host.locator('[data-mm-action="dependencies"]').click()
                 expect(host.locator('[data-mm-relation="selected"]')).not_to_have_count(0)

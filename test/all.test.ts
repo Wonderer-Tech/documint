@@ -50,7 +50,7 @@ import "./markdownEscaping.test";
 import "./mindMapGeneration.test";
 import "./mindMapIntegration.test";
 import "./mindMapModel.test";
-import "./mindMapRadial.test";
+import "./mindMapTree.test";
 import "./mindMapRuntime.test";
 import "./modelContextCatalog.test";
 import "./modelMetadataCacheEpoch.test";

@@ -1,10 +1,10 @@
-import { HTML_MIND_MAP_RADIAL_SCRIPT } from "./htmlMindMapRadial";
+import { HTML_MIND_MAP_GEOMETRY_SCRIPT } from "./htmlMindMapGeometry";
 
 /** Offline browser runtime. No model content is interpreted as HTML or executable code. */
 export const HTML_MIND_MAP_SCRIPT = String.raw`
 (function () {
   'use strict';
-  ${HTML_MIND_MAP_RADIAL_SCRIPT}
+  ${HTML_MIND_MAP_GEOMETRY_SCRIPT}
   var host = document.getElementById('documint-mind-map');
   var payload = document.getElementById('dm-mindmap-data');
   if (!host || !payload) return;
@@ -26,9 +26,9 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
     var hrefs = new Map(data.sourceHrefs || []);
     var mode = data.ai ? 'ai' : 'local';
     var currentTree, nodes, parentById, depthById, allNodes, collapsed, selected, positions, visibleNodes, references;
-    var activeRoot, layoutMode = 'radial', dependencyMode = false, dependencyLayer;
+    var activeRoot, dependencyMode = false, dependencyLayer;
     var focusHistory = [], virtualIds = [], focusSequence = 0, manualBranches = new Set();
-    var zoomIntent = 1, semanticLevel = 1, previousVisible = new Set(), radialGeometry = new WeakMap();
+    var semanticLevel = 1, previousVisible = new Set();
     var panX = 0, panY = 0, scale = 1, viewportWidth = 0, viewportHeight = 0;
     var matchIds = [], matchIndex = -1, query = '', searchTimer, offMapMatches = new Map();
     var sceneBounds = { x: -120, y: -40, width: 240, height: 80 };
@@ -56,7 +56,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
     function selectMode(next) {
       mode = next === 'ai' && data.ai ? 'ai' : 'local';
       currentTree = data[mode]; activeRoot = currentTree.root;
-      focusHistory = []; virtualIds = []; manualBranches.clear(); zoomIntent = 1; semanticLevel = 1; previousVisible.clear();
+      focusHistory = []; virtualIds = []; manualBranches.clear(); semanticLevel = 1; previousVisible.clear();
       nodes = new Map(); parentById = new Map(); depthById = new Map(); allNodes = []; collapsed = new Set(); references = new Map();
       function visit(node, parent, depth) {
         nodes.set(node.id, node); depthById.set(node.id, depth); allNodes.push(node);
@@ -84,63 +84,9 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       announce(mode === 'ai' ? 'AI concepts ready.' : 'Source map ready.');
     }
 
-    // Balance top-level branches around the project; retain input order within each branch.
-    function treeLayout() {
-      positions = new Map(); visibleNodes = [];
-      function measure(node) {
-        var kids = children(node);
-        return kids.length ? Math.max(rowGap, kids.reduce(function (total, child) { return total + measure(child); }, 0)) : rowGap;
-      }
-      function position(node, side, depth, top, branchColor) {
-        var height = measure(node);
-        positions.set(node.id, { x: side * depth * columnGap, y: top + height / 2, side: side, color: branchColor });
-        visibleNodes.push(node);
-        var cursor = top;
-        children(node).forEach(function (child) {
-          position(child, side, depth + 1, cursor, branchColor);
-          cursor += measure(child);
-        });
-      }
-      var root = activeRoot;
-      positions.set(root.id, { x: 0, y: 0, side: 0, color: palette[0] });
-      visibleNodes.push(root);
-      var sides = [[], []], heights = [0, 0];
-      children(root).forEach(function (child, index) {
-        var sideIndex = heights[0] <= heights[1] ? 0 : 1;
-        var height = measure(child);
-        sides[sideIndex].push({ node: child, color: palette[index % palette.length], height: height });
-        heights[sideIndex] += height;
-      });
-      sides.forEach(function (branches, sideIndex) {
-        var cursor = -heights[sideIndex] / 2;
-        branches.forEach(function (branch) {
-          position(branch.node, sideIndex === 0 ? 1 : -1, 1, cursor, branch.color);
-          cursor += branch.height;
-        });
-      });
-      // Keyboard order follows the logical hierarchy, independent of its left/right layout.
-      visibleNodes = [];
-      (function walk(node) { visibleNodes.push(node); children(node).forEach(walk); })(root);
-      var xs = [], ys = [];
-      positions.forEach(function (point) { xs.push(point.x); ys.push(point.y); });
-      var left = Math.min.apply(null, xs) - nodeWidth / 2 - 20;
-      var top = Math.min.apply(null, ys) - nodeHeight / 2 - 20;
-      sceneBounds = { x: left, y: top, width: Math.max.apply(null, xs) + nodeWidth / 2 + 20 - left, height: Math.max.apply(null, ys) + nodeHeight / 2 + 20 - top };
-    }
-
     function layout() {
-      if (layoutMode === 'tree') { treeLayout(); return; }
-      var all = radialGeometry.get(activeRoot);
-      if (!all) { all = mindMapRadialPositions(activeRoot, nodeWidth, nodeHeight, palette); radialGeometry.set(activeRoot, all); }
-      positions = new Map(); visibleNodes = [];
-      (function visit(node) {
-        positions.set(node.id, all.get(node.id)); visibleNodes.push(node);
-        children(node).forEach(visit);
-      })(activeRoot);
-      var xs = [], ys = [];
-      positions.forEach(function (point) { xs.push(point.x); ys.push(point.y); });
-      var left = Math.min.apply(null, xs) - nodeWidth / 2 - 25, top = Math.min.apply(null, ys) - nodeHeight / 2 - 25;
-      sceneBounds = { x: left, y: top, width: Math.max.apply(null, xs) + nodeWidth / 2 + 25 - left, height: Math.max.apply(null, ys) + nodeHeight / 2 + 25 - top };
+      var result = mindMapTreeLayout(activeRoot, collapsed, nodeWidth, nodeHeight, columnGap, rowGap, palette);
+      positions = result.positions; visibleNodes = result.visibleNodes; sceneBounds = result.sceneBounds;
     }
     function updateNavigation() {
       host.querySelector('#dm-mm-breadcrumb').textContent = focusHistory.map(function (item) { return item.root.label; }).concat([activeRoot.label]).join(' / ');
@@ -149,9 +95,6 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       host.querySelector('[data-mm-action="back"]').disabled = !focusHistory.length;
       host.querySelector('[data-mm-action="home"]').disabled = !focusHistory.length;
       host.querySelector('[data-mm-action="focus"]').disabled = selected === activeRoot.id;
-      host.querySelectorAll('[data-mm-layout]').forEach(function (control) {
-        control.setAttribute('aria-pressed', String(control.getAttribute('data-mm-layout') === layoutMode));
-      });
       host.querySelector('[data-mm-action="dependencies"]').setAttribute('aria-pressed', String(dependencyMode));
       host.querySelector('#dm-mm-legend').hidden = !dependencyMode;
     }
@@ -258,11 +201,11 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       var node = sourceNode || nodes.get(id);
       if (!node || node.id === activeRoot.id) return false;
       if (focusHistory.length >= 12) { announce('Focus history is full. Use Back or Project first.'); return false; }
-      focusHistory.push({ root: activeRoot, collapsed: new Set(collapsed), manual: new Set(manualBranches), selected: selected, virtualCount: virtualIds.length, semanticLevel: semanticLevel, zoomIntent: zoomIntent, camera: [panX, panY, scale, viewportWidth, viewportHeight] });
+      focusHistory.push({ root: activeRoot, collapsed: new Set(collapsed), manual: new Set(manualBranches), selected: selected, virtualCount: virtualIds.length, semanticLevel: semanticLevel, camera: [panX, panY, scale, viewportWidth, viewportHeight] });
       activeRoot = createFileFocus(node); selected = activeRoot.id; previousVisible.clear();
       manualBranches = new Set(); collapsed = new Set();
       walkTree(activeRoot, function (item, depth) { if (depth >= 1 && item.children.length) collapsed.add(item.id); });
-      semanticLevel = 1; zoomIntent = 1; draw(); fit(); focusNode(selected, false, false);
+      semanticLevel = 1; draw(); fit(); focusNode(selected, false, false);
       announce('Focus: ' + activeRoot.label + '. Use Back or Project to return.');
       return true;
     }
@@ -274,31 +217,21 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
         var id = virtualIds.pop(); nodes.delete(id); parentById.delete(id); depthById.delete(id); references.delete(id);
       }
       activeRoot = previous.root; collapsed = previous.collapsed; manualBranches = previous.manual; previousVisible.clear();
-      selected = previous.selected; semanticLevel = previous.semanticLevel; zoomIntent = previous.zoomIntent;
+      selected = previous.selected; semanticLevel = previous.semanticLevel;
       draw(); measureViewport();
       if (previous.camera && previous.camera[3] === viewportWidth && previous.camera[4] === viewportHeight) {
         panX = previous.camera[0]; panY = previous.camera[1]; scale = previous.camera[2]; updateTransform();
       } else fit();
       focusNode(selected, false, false); announce('Returned to ' + activeRoot.label + '.');
     }
-    function semanticZoom(factor) {
-      if (layoutMode !== 'radial') return;
-      zoomIntent = Math.max(.5, Math.min(10, zoomIntent * factor));
-      var level = zoomIntent < 1.5 ? 1 : zoomIntent < 2.3 ? 2 : zoomIntent < 3.6 ? 3 : zoomIntent < 5.5 ? 4 : 5;
-      setDetailLevel(level, false);
-    }
-    function setDetailLevel(level, explicit) {
-      if (!Number.isInteger(level) || level < 1 || level > 5 || (!explicit && level === semanticLevel)) return;
-      if (explicit) zoomIntent = [1, 1.8, 2.8, 4.2, 6][level - 1];
-      // A deeper zoom on a selected file drills into its actual symbols and
-      // dependencies; zooming the project root never fabricates symbol nodes.
-      var selectedNode = nodes.get(selected), drilled = false;
+    function setDetailLevel(level) {
+      if (!Number.isInteger(level) || level < 1 || level > 5) return;
+      // Detail is explicit in the tree: zoom changes the camera, not the branches.
+      var selectedNode = nodes.get(selected);
       if (level >= 3 && selectedNode && (selectedNode.kind === 'file' || (!selectedNode.children.length && selectedNode.sources.length)) && selected !== activeRoot.id && focusHistory.length < 12) {
-        var intent = zoomIntent;
-        focusView(selected); drilled = true;
-        zoomIntent = intent;
+        focusView(selected);
       }
-      if (explicit) manualBranches.clear();
+      manualBranches.clear();
       semanticLevel = level;
       var protectedIds = new Set(), ancestor = selected;
       while (ancestor) { protectedIds.add(ancestor); if (ancestor === activeRoot.id) break; ancestor = parentById.get(ancestor); }
@@ -307,7 +240,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
         if (depth < level || protectedIds.has(item.id)) collapsed.delete(item.id);
         else collapsed.add(item.id);
       });
-      draw(); if (drilled || explicit) fit(); updateNavigation(); announce('Detail level ' + level + ' of 5.');
+      draw(); fit(); updateNavigation(); announce('Detail level ' + level + ' of 5.');
     }
 
     function shortLines(label) {
@@ -332,19 +265,6 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
     function draw() {
       layout();
       world.replaceChildren();
-      var guideLayer = vector('g', { 'aria-hidden': 'true', class: 'dm-mm-guide-layer' });
-      if (layoutMode === 'radial') {
-        var radii = new Set();
-        positions.forEach(function (point) { if (point.radius) radii.add(point.radius); });
-        radii.forEach(function (radius) {
-          // Guides never increase the fit bounds or affect exported framing.
-          if (-radius >= sceneBounds.x && radius <= sceneBounds.x + sceneBounds.width &&
-              -radius >= sceneBounds.y && radius <= sceneBounds.y + sceneBounds.height) {
-            guideLayer.appendChild(vector('circle', { class: 'dm-mm-ring', cx: 0, cy: 0, r: radius }));
-          }
-        });
-      }
-      world.appendChild(guideLayer);
       var edgeLayer = vector('g', { 'aria-hidden': 'true' });
       visibleNodes.forEach(function (node) {
         var parentId = parentById.get(node.id);
@@ -353,12 +273,6 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
         var startX = from.x + side * nodeWidth / 2, endX = to.x - side * nodeWidth / 2;
         var middle = (startX + endX) / 2;
         var path = 'M ' + startX + ' ' + from.y + ' C ' + middle + ' ' + from.y + ', ' + middle + ' ' + to.y + ', ' + endX + ' ' + to.y;
-        if (layoutMode === 'radial') {
-          var dx = to.x - from.x, dy = to.y - from.y;
-          var edge = Math.min(nodeWidth / 2 / Math.max(.001, Math.abs(dx)), nodeHeight / 2 / Math.max(.001, Math.abs(dy)));
-          var aX = from.x + dx * edge, aY = from.y + dy * edge, bX = to.x - dx * edge, bY = to.y - dy * edge;
-          path = 'M ' + aX + ' ' + aY + ' Q ' + (from.x + dx * .55) + ' ' + (from.y + dy * .35) + ' ' + bX + ' ' + bY;
-        }
         edgeLayer.appendChild(vector('path', { class: 'dm-mm-edge', stroke: to.color, d: path }));
       });
       world.appendChild(edgeLayer);
@@ -458,7 +372,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       svg.setAttribute('viewBox', '0 0 ' + viewportWidth + ' ' + viewportHeight);
       host.querySelector('#dm-mm-help').textContent = viewportWidth < 520
         ? 'Drag to pan · Pinch or +/− to zoom · Fit shows all branches'
-        : 'Drag to pan · Ctrl/⌘ + scroll for detail · Double-click to focus · Click navigator to move';
+        : 'Drag to pan · Ctrl/⌘ + scroll to zoom · Double-click to focus · Click navigator to move';
     }
     function fit(readable) {
       measureViewport();
@@ -475,7 +389,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       var minScale = Math.min(.001, Math.max(Number.EPSILON, Math.min(viewportWidth / sceneBounds.width, viewportHeight / sceneBounds.height) / 4));
       var next = Math.max(minScale, Math.min(3, scale * factor));
       panX = x - (x - panX) * next / scale; panY = y - (y - panY) * next / scale;
-      scale = next; updateTransform(); semanticZoom(factor);
+      scale = next; updateTransform();
     }
     function focusNode(id, focusKeyboard, center) {
       if (!nodes.has(id)) return;
@@ -732,10 +646,6 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       finally { if (imageUrl) URL.revokeObjectURL(imageUrl); exportBusy = false; controls.forEach(function (button) { button.disabled = false; }); }
     }
 
-    host.querySelectorAll('[data-mm-layout]').forEach(function (control) { control.addEventListener('click', function () {
-      layoutMode = control.getAttribute('data-mm-layout') === 'tree' ? 'tree' : 'radial';
-      previousVisible.clear(); draw(); fit(); focusNode(selected, false, false); announce(layoutMode === 'radial' ? 'Radial layout.' : 'Tree layout.');
-    }); });
     host.querySelectorAll('[data-mm-view]').forEach(function (control) { control.addEventListener('click', function () { selectMode(control.getAttribute('data-mm-view')); }); });
     host.querySelectorAll('[data-mm-action]').forEach(function (control) {
       control.addEventListener('click', function () {
@@ -744,7 +654,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
         else if (action === 'fit') fit();
         else if (action === 'recenter') centerSelection();
         else if (action === 'expand' || action === 'collapse') {
-          manualBranches.clear(); semanticLevel = 1; zoomIntent = 1; collapsed.clear(); if (action === 'collapse') walkTree(activeRoot, function (node) { if (node.id !== activeRoot.id && node.children.length) collapsed.add(node.id); });
+          manualBranches.clear(); semanticLevel = 1; collapsed.clear(); if (action === 'collapse') walkTree(activeRoot, function (node) { if (node.id !== activeRoot.id && node.children.length) collapsed.add(node.id); });
           selected = activeRoot.id; draw(); fit(); inspect(nodes.get(selected)); announce(action === 'expand' ? 'All branches expanded.' : 'Overview restored.');
         } else if (action === 'dependencies') { dependencyMode = !dependencyMode; highlightDependencies(); updateNavigation(); announce(dependencyMode ? 'Dependency isolation enabled. Select a file or branch.' : 'Dependency isolation disabled.'); }
         else if (action === 'focus') focusView(selected);
@@ -755,7 +665,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       });
     });
     host.querySelector('#dm-mm-depth').addEventListener('change', function (event) {
-      setDetailLevel(Number(event.target.value), true);
+      setDetailLevel(Number(event.target.value));
     });
     host.querySelector('#dm-mm-overview').addEventListener('click', function (event) {
       if (!navigatorGeometry) return;
