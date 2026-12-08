@@ -76,6 +76,8 @@ interface FileDocumentationJob {
   tasks: PreparedFileDocumentationTask[];
 }
 
+const CACHE_CHECKPOINT_BATCHES = 16;
+
 interface DocumentationCacheEntry {
   cacheKey: string;
   section: string;
@@ -237,7 +239,6 @@ export class DocGeneratorService {
         documentationCache,
         docsFolder,
       );
-      await this.saveDocumentationCache(docsFolder, documentationCache);
       const mindMap = mindMapMode === "off" ? undefined : buildLocalMindMap(sourceModel);
 
       if (this.localRuntime) {
@@ -475,6 +476,23 @@ export class DocGeneratorService {
     let activeRequests = 0;
     const startedAt = Date.now();
     const jobs = this.createFileDocumentationJobs(pendingTasks);
+    let unpersistedBatches = 0;
+    let checkpointInProgress = false;
+
+    const checkpoint = async () => {
+      const batchCount = unpersistedBatches;
+      unpersistedBatches = 0;
+      checkpointInProgress = true;
+      try {
+        await this.saveDocumentationCache(docsFolder, documentationCache);
+      } catch (error) {
+        unpersistedBatches += batchCount;
+        console.warn("Could not save the documentation cache:", error);
+      } finally {
+        checkpointInProgress = false;
+      }
+    };
+
 
     this.reportProgress({
       phase: "generating",
@@ -537,7 +555,12 @@ export class DocGeneratorService {
               sections[task.index] = this.renderHybridFile(task, [], "AI semantic analysis unavailable; verified source facts retained. This file is eligible for retry on the next run.");
             }
           }
-          await this.saveDocumentationCache(docsFolder, documentationCache);
+          if (jobSections.size > 0) {
+            unpersistedBatches++;
+            if (!checkpointInProgress && unpersistedBatches >= CACHE_CHECKPOINT_BATCHES) {
+              await checkpoint();
+            }
+          }
         } catch (error) {
           if (this.cancellationToken?.isCancellationRequested) {
             throw new DocumentationError(
@@ -581,6 +604,10 @@ export class DocGeneratorService {
       () => worker(),
     );
     const results = await Promise.allSettled(workers);
+    // All workers have stopped, so the last snapshot includes every completed batch.
+    if (unpersistedBatches > 0) {
+      await checkpoint();
+    }
     const rejected = results.find(
       (result): result is PromiseRejectedResult => result.status === "rejected",
     );

@@ -306,3 +306,52 @@ test(`${providerName} run uses CPU overview, preserves every file, retries only 
   assert.equal(calls.length, 2, "same source and runtime must reuse semantic cache");
 });
 }
+
+test("AI file batches checkpoint the cache without overlapping writes and keep completed work on cancellation", async () => {
+  const state = boundary();
+  state.dependencies["../providers/providerFactory"] = {};
+  const { DocGeneratorService } = runtimeModule("src/services/docGeneratorBase.ts", state.dependencies);
+  const generator = Object.create(DocGeneratorService.prototype);
+  generator.setCancellationToken(state.token);
+  let writes = 0;
+  let activeWrites = 0;
+  let peakWrites = 0;
+  let persisted: string[] = [];
+  generator.saveDocumentationCache = async (_folder: unknown, cache: { entries: object }) => {
+    peakWrites = Math.max(peakWrites, ++activeWrites);
+    const snapshot = Object.keys(cache.entries);
+    await new Promise(resolve => setTimeout(resolve, 1));
+    persisted = snapshot;
+    activeWrites--;
+    writes++;
+  };
+
+  const tasks = Array.from({ length: 33 }, (_, index) => ({
+    index,
+    file: { path: `src/file-${index}.ts` },
+    cacheKey: "fixture",
+  }));
+  generator.createFileDocumentationJobs = () => tasks.map(task => ({ tasks: [task] }));
+  generator.generateFileDocumentationJob = async ({ tasks: [task] }: { tasks: typeof tasks }) =>
+    new Map([[task.index, `Documentation for ${task.file.path}`]]);
+  const cache = { entries: {} };
+  const sections = await generator.generateAiFileDocumentationSections(tasks, 4, cache, workspace.uri);
+  assert.equal(sections.length, 33);
+  assert.equal(peakWrites, 1);
+  assert.equal(persisted.length, 33);
+  assert.ok(writes >= 2 && writes <= 3, `unexpected cache write count: ${writes}`);
+
+  const warmWrites = writes;
+  await generator.generateAiFileDocumentationSections(tasks, 4, cache, workspace.uri);
+  assert.equal(writes, warmWrites);
+
+  generator.generateFileDocumentationJob = async ({ tasks: [task] }: { tasks: typeof tasks }) => {
+    if (task.index === 4) {
+      state.token.isCancellationRequested = true;
+      throw new Error("Cancelled");
+    }
+    return new Map([[task.index, "Completed before cancellation"]]);
+  };
+  await assert.rejects(generator.generateAiFileDocumentationSections(tasks, 1, { entries: {} }, workspace.uri), /Generation cancelled/);
+  assert.deepEqual(persisted, tasks.slice(0, 4).map(task => task.file.path));
+});
