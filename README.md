@@ -229,11 +229,11 @@ Explore a codebase through a **source-grounded adaptive radial mind map**, from 
 ### How to use
 
 1. Open a workspace in VS Code and choose Local or AI documentation.
-2. Select HTML or Both and leave the **Mind Map** setting enabled.
+2. Select HTML or Both. The Mind Map is included automatically when generating from the sidebar.
 3. Generate documentation, open `documint/documentation.html`, and select **Mind map** in the navigation.
 4. Select a node to inspect its source references. Double-click to focus, use Detail to control depth, and use the navigator or Fit to orient yourself.
 
-The **Mind Map** sidebar control (also `documint.mindMapMode`) supports:
+The sidebar automatically follows the selected documentation mode. The existing `documint.mindMapMode` configuration remains available for non-sidebar generation:
 
 | Value | Behavior |
 | --- | --- |

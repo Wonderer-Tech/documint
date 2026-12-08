@@ -283,21 +283,17 @@ with sync_playwright() as playwright:
     context.add_init_script("window.sidebarMessages=[];window.acquireVsCodeApi=()=>({postMessage:m=>window.sidebarMessages.push(m)});")
     page = context.new_page()
     page.goto((root / "sidebar.html").resolve().as_uri())
-    page.locator("#mindMapMode").select_option("off")
-    expect(page.locator("#mindMapHelp")).to_contain_text("excluded")
+    expect(page.locator("#mindMapMode")).to_have_count(0)
+    expect(page.locator("#generationMode")).to_be_visible()
     page.locator("#generateBtn").click()
-    assert page.evaluate("sidebarMessages.findLast(m=>m.type==='generate-documentation').payload.mindMapMode") == "off"
+    assert page.evaluate("sidebarMessages.findLast(m=>m.type==='generate-documentation').payload.mindMapMode") == "auto"
     page.evaluate("window.dispatchEvent(new MessageEvent('message',{data:{type:'generation-complete'}}))")
-    page.locator("#mindMapMode").select_option("local")
-    expect(page.locator("#mindMapHelp")).to_contain_text("No additional AI request")
-    assert page.evaluate("sidebarMessages.findLast(m=>m.type==='update-settings').payload.mindMapMode") == "local"
-    page.locator("#generationMode").select_option("ai")
-    page.locator("#mindMapMode").select_option("auto")
-    expect(page.locator("#mindMapHelp")).to_contain_text("One additional request")
     page.evaluate("window.dispatchEvent(new MessageEvent('message',{data:{type:'settings-normalized',settings:{mindMapMode:'off'}}}))")
-    expect(page.locator("#mindMapMode")).to_have_value("off")
-    results.append({"fixture": "sidebar", "result": "PASS", "checks": ["setting persistence payload", "generation payload", "mode help", "restored settings"]})
-    print("PASS: sidebar mind-map controls and payloads")
+    expect(page.locator("#mindMapMode")).to_have_count(0)
+    page.locator("#generateBtn").click()
+    assert page.evaluate("sidebarMessages.findLast(m=>m.type==='generate-documentation').payload.mindMapMode") == "auto"
+    results.append({"fixture": "sidebar", "result": "PASS", "checks": ["no mind-map dropdown", "automatic map payload", "generation mode retained", "legacy setting does not disable sidebar map"]})
+    print("PASS: automatic sidebar mind map without separate dropdown")
     context.close()
     browser.close()
 

@@ -193,16 +193,6 @@ ${SIDEBAR_STYLES}
     </select>
   </div>
 
-  <div class="field">
-    <label class="field-label" for="mindMapMode">Mind Map</label>
-    <select id="mindMapMode" aria-describedby="mindMapHelp">
-      <option value="auto" selected>Match documentation mode</option>
-      <option value="local">Source map only</option>
-      <option value="off">Off</option>
-    </select>
-    <div class="field-help" id="mindMapHelp">Explore modules, files, and source evidence in an interactive map. Local mode never calls an AI provider.</div>
-  </div>
-
   <div class="generation-actions">
     <button class="btn btn-primary" id="generateBtn">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
