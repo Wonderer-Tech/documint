@@ -184,7 +184,7 @@ Both modes save their rendered documentation under `documint/`.
 
 ## Local Project Map
 
-The interactive Mind Map includes adaptive radial and tree layouts, source-backed dependency highlighting, focus drill-down, semantic zoom, and route-derived page labels. Original source paths remain in the inspector. Large source groups progressively expand within a bounded SVG canvas.
+Explore the same source model visually in the [Interactive Mind Map](#interactive-mind-map), including adaptive radial and tree layouts.
 
 The Local Project Map is designed around real developer questions rather than a fixed list of generic documentation sections:
 
@@ -206,12 +206,32 @@ The project map stays conservative: when a fact is not supported by source evide
 
 ## Interactive Mind Map
 
-The feature branch adds a **Mind map** section to generated HTML and a compact outline to Markdown. Use it to move from a module or idea to the actual files, declarations, and dependency relationships behind it.
+Explore a codebase through a **source-grounded adaptive radial mind map**, from architecture and features down to files and declarations. The Mind Map appears in generated HTML documentation, with a compact outline in Markdown.
 
-- **Source map** groups real modules and files from the same canonical source model as Local Documentation. Local mode never calls an AI provider.
-- **AI concepts** groups source evidence into ideas using your selected cloud or local provider. It keeps the source map available as a separate view. File, symbol, and line references are validated; the explanations remain AI interpretations that should be reviewed.
-- Explore branches with expand/collapse, search, arrow keys, pan, zoom, Fit, and fullscreen. Select a node to inspect its source references, declarations, Uses, and Used by.
-- Download the visible map as SVG or PNG. The Mind Map works offline without fetching fonts, scripts, or other assets.
+<p align="center">
+  <img src="resources/readme/mind-map.svg" width="100%" alt="Illustrative DocuMint radial mind map showing the project core, pages, services, components and data">
+</p>
+
+*Illustrative SVG preview positioned using DocuMint's radial layout algorithm. Generate and open an HTML report to use the interactive viewer. This feature is currently in development on the Mind Map feature branch, not part of the published 1.0.11 release.*
+
+| Feature | What it does |
+| --- | --- |
+| **Source Map** | Deterministic modules and files from the canonical source model; no AI request in Local mode. |
+| **AI Concepts** | Semantic feature and responsibility grouping from your selected provider, with checked file, symbol and line references. |
+| **Adaptive radial + tree** | Weighted angular sectors, collision-safe card spacing, stable branch positions and an alternative tree layout. |
+| **Semantic detail** | Reveal deeper branches with zoom or the explicit Detail selector; focus on a file to explore declarations and dependencies. |
+| **Focus navigation** | Double-click or choose Focus; use Back/Project. Open even files found outside the bounded map from the inspector. |
+| **Dependency isolation** | Highlight verified direct, reverse, indirect and cyclic relationships; unrelated nodes are dimmed. |
+| **Readable page labels** | Route-derived names such as `Home`, `About Us` and `Products / ID`; exact source paths remain in the inspector. |
+| **Explorer controls** | Search indexed files and symbols, pan, zoom, Fit, navigator, Center selection, keyboard navigation and fullscreen. |
+| **Export and themes** | Download visible branches as SVG or PNG; use light or dark theme offline, without a CDN. |
+
+### How to use
+
+1. Open a workspace in VS Code and choose Local or AI documentation.
+2. Select HTML or Both and leave the **Mind Map** setting enabled.
+3. Generate documentation, open `documint/documentation.html`, and select **Mind map** in the navigation.
+4. Select a node to inspect its source references. Double-click to focus, use Detail to control depth, and use the navigator or Fit to orient yourself.
 
 The **Mind Map** sidebar control (also `documint.mindMapMode`) supports:
 
@@ -221,7 +241,7 @@ The **Mind Map** sidebar control (also `documint.mindMapMode`) supports:
 | `local` | Source map only, including when the rest of the report uses AI. |
 | `off` | Omit the map and its Markdown outline. |
 
-AI failures or rejected responses retain a usable source map with a status message. Cancelling a run still cancels generation. Maps and prompts are bounded for large projects; coverage counts identify files outside a map, and the full per-file documentation remains available. The Markdown outline is limited to 48 nodes to keep it readable; HTML contains the complete generated map.
+The local tree is bounded to 600 nodes and the AI tree to 120 nodes; larger source groups expand progressively. Search and file details retain the full indexed source set, including files outside the canvas. The compact Markdown outline is limited to 48 nodes. Page labels are derived from paths rather than invented application titles; AI explanations remain interpretations, not proven runtime behavior. Invalid or unavailable AI output falls back to the Source Map.
 
 ## Supported Providers
 
