@@ -21,15 +21,18 @@ export function mindMapFileDisplayName(path: string): string {
   const filename = parts.pop() || path;
   const stem = filename.replace(/\.(?:[cm]?[jt]sx?|vue|svelte|mdx?)$/i, "");
   if (stem === filename) return filename;
-  const appIndex = parts.lastIndexOf("app");
-  const pagesIndex = parts.lastIndexOf("pages");
+  const appIndex = parts.indexOf("app");
+  const pagesIndex = parts.indexOf("pages");
   const isRouteFile = /^(?:page|index|\+page)$/i.test(stem);
   const humanize = (segment: string) => segment
     .replace(/^\[\[?|\]\]?$/g, "")
     .replace(/^\.\.\./, "")
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .replace(/[-_]+/g, " ")
-    .replace(/\b\p{L}/gu, (letter) => letter.toLocaleUpperCase("en-US"));
+    .replace(/\b\p{L}/gu, (letter) => letter.toLocaleUpperCase("en-US"))
+    .replace(/\bId\b/g, "ID")
+    .replace(/\bApi\b/g, "API")
+    .replace(/\bUi\b/g, "UI");
   const routeParts = (segments: string[]) => segments
     .filter((part) => !/^\(.*\)$/.test(part) && !part.startsWith("@"))
     .map(humanize).filter(Boolean);
@@ -115,17 +118,24 @@ export function buildLocalMindMap(model: LocalDocumentationModel): MindMapData {
       Number(a.members.some((file) => file.entryPoint)) ||
     compareText(a.name, b.name),
   );
-  // Reserve one node per module and at least one file per represented module.
-  const visibleModules = modules.slice(0, Math.floor((MIND_MAP_LIMITS.localNodes - 1) / 2));
-  let remaining = MIND_MAP_LIMITS.localNodes - 1 - visibleModules.length;
+  // Reserve cluster nodes as well as at least one file per represented module.
+  // Dense branches are grouped into stable, bounded pages of actual source nodes.
+  const clusterSize = 24;
+  const clusterCount = (count: number) => count > clusterSize ? Math.ceil(count / clusterSize) : 0;
+  let moduleLimit = Math.min(modules.length, Math.floor((MIND_MAP_LIMITS.localNodes - 1) / 2));
+  while (1 + 2 * moduleLimit + clusterCount(moduleLimit) > MIND_MAP_LIMITS.localNodes) moduleLimit--;
+  const visibleModules = modules.slice(0, moduleLimit);
+  let remaining = MIND_MAP_LIMITS.localNodes - 1 - visibleModules.length - clusterCount(visibleModules.length);
   let offset = 0;
   let added: boolean;
   do {
     added = false;
     for (const group of visibleModules) {
-      if (remaining > 0 && offset < group.members.length) {
+      // If the next file introduces a cluster, budget for its container(s).
+      const cost = 1 + clusterCount(group.selected.length + 1) - clusterCount(group.selected.length);
+      if (remaining >= cost && offset === group.selected.length && offset < group.members.length) {
         group.selected.push(group.members[offset]);
-        remaining--;
+        remaining -= cost;
         added = true;
       }
     }
@@ -144,6 +154,21 @@ export function buildLocalMindMap(model: LocalDocumentationModel): MindMapData {
   };
   const moduleFacts = new Map(model.modules.map((module) => [module.name, module]));
   let mappedFileCount = 0;
+  function cluster(nodes: MindMapNode[], label: string): MindMapNode[] {
+    if (nodes.length <= clusterSize) return nodes;
+    const result: MindMapNode[] = [];
+    for (let start = 0; start < nodes.length; start += clusterSize) {
+      const children = nodes.slice(start, start + clusterSize);
+      result.push({
+        id: "local-" + nextId++,
+        label: label + " " + (start + 1) + "–" + (start + children.length),
+        description: "Structural group for progressive exploration; expand or focus to inspect the members.",
+        kind: "group", provenance: "source", sources: [], children,
+        fileCount: children.reduce((sum, child) => sum + (child.fileCount ?? 1), 0),
+      });
+    }
+    return result;
+  }
   for (const group of visibleModules) {
     const module: MindMapNode = {
       id: `local-${nextId++}`,
@@ -173,8 +198,10 @@ export function buildLocalMindMap(model: LocalDocumentationModel): MindMapData {
       });
       mappedFileCount++;
     }
+    module.children = cluster(module.children, "Files");
     root.children.push(module);
   }
+  root.children = cluster(root.children, "Modules");
 
   const omittedFileCount = files.length - mappedFileCount;
   return {

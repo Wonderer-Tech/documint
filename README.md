@@ -184,6 +184,8 @@ Both modes save their rendered documentation under `documint/`.
 
 ## Local Project Map
 
+The interactive Mind Map includes adaptive radial and tree layouts, source-backed dependency highlighting, focus drill-down, semantic zoom, and route-derived page labels. Original source paths remain in the inspector. Large source groups progressively expand within a bounded SVG canvas.
+
 The Local Project Map is designed around real developer questions rather than a fixed list of generic documentation sections:
 
 - **At a glance** — What is this project made of?

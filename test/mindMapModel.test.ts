@@ -75,10 +75,13 @@ test("bounded source canvas fairly represents modules and retains omitted file e
   }));
   model.modules = [];
   const map = buildLocalMindMap(model);
-  assert.equal(map.local.nodeCount, MIND_MAP_LIMITS.localNodes);
+  assert.ok(map.local.nodeCount <= MIND_MAP_LIMITS.localNodes && map.local.nodeCount >= MIND_MAP_LIMITS.localNodes - 2);
+  assert.equal(map.local.nodeCount, allNodes(map.local.root).length);
   assert.equal(map.local.mappedFileCount + map.local.omittedFileCount, 1200);
   assert.equal(map.files.length, 1200);
-  assert.equal(map.local.root.children.find((node) => node.label === "src/small")?.children.length, 200);
+  const small = map.local.root.children.find((node) => node.label === "src/small")!;
+  assert.equal(allNodes(small).filter(node => node.kind === "file").length, 200);
+  assert.ok(small.children.every(node => node.children.length <= 24));
   assert.match(map.notice!, /complete source index/);
 });
 
@@ -91,6 +94,8 @@ test("source map also bounds pathological projects containing a module per file"
   assert.ok(map.local.nodeCount <= MIND_MAP_LIMITS.localNodes);
   assert.equal(map.local.mappedFileCount + map.local.omittedFileCount, 1000);
   assert.ok(map.local.root.children.every((node) => node.children.length > 0));
+  assert.ok(map.local.root.children.length <= 24);
+  assert.equal(map.local.nodeCount, allNodes(map.local.root).length);
 });
 
 test("source-derived markup-like prose remains plain data in the model", () => {
@@ -275,6 +280,6 @@ test("generic web page files show meaningful route labels without replacing sour
   const map = buildLocalMindMap(model);
   const leaves = allNodes(map.local.root).filter(node => node.kind === "file");
   assert.equal(leaves.find(node => node.sources[0].path === "src/app/page.jsx")?.label, "Home");
-  assert.equal(leaves.find(node => node.sources[0].path === "src/app/(shop)/products/[id]/page.tsx")?.label, "Products / Id");
+  assert.equal(leaves.find(node => node.sources[0].path === "src/app/(shop)/products/[id]/page.tsx")?.label, "Products / ID");
   assert.equal(leaves.find(node => node.sources[0].path === "pages/about-us.jsx")?.label, "About Us");
 });

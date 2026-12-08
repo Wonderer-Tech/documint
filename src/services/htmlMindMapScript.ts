@@ -163,6 +163,11 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       var anchors = node && node.id !== currentTree.root.id
         ? (node.sources.length ? node.sources : (references.get(node.id) || [])).map(function (source) { return source.path; }) : [];
       var roles = dependencyMode ? mindMapDependencyRoles(files, anchors) : new Map();
+      var directPaths = new Set();
+      if (dependencyMode) anchors.forEach(function (anchor) {
+        var file = files.get(anchor);
+        if (file) file.uses.concat(file.usedBy).forEach(function (path) { directPaths.add(path); });
+      });
       var selectedPoint = positions.get(selected), edgeCount = 0;
       world.querySelectorAll('[data-mm-node]').forEach(function (group) {
         var id = group.getAttribute('data-mm-node'), item = nodes.get(id), role = '';
@@ -181,12 +186,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
         if (!selectedPoint || id === selected || edgeCount >= 100 || !['uses','used-by','cycle','both'].includes(role)) return;
         // Show only verified direct relationships as overlays. A cycle can
         // contain indirect links, so red nodes alone never imply a direct edge.
-        var point = positions.get(id), direct = item.sources.some(function (source) {
-          return anchors.some(function (anchor) {
-            var file = files.get(anchor);
-            return file && (file.uses.includes(source.path) || file.usedBy.includes(source.path));
-          });
-        });
+        var point = positions.get(id), direct = item.sources.some(function (source) { return directPaths.has(source.path); });
         if (!point || !direct) return;
         dependencyLayer.appendChild(vector('path', { class: 'dm-mm-relation-edge', stroke: relationColor(role), d: 'M ' + selectedPoint.x + ' ' + selectedPoint.y + ' L ' + point.x + ' ' + point.y }));
         edgeCount++;
@@ -251,6 +251,14 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       zoomIntent = Math.max(.5, Math.min(10, zoomIntent * factor));
       var level = zoomIntent < 1.5 ? 1 : zoomIntent < 2.3 ? 2 : zoomIntent < 3.6 ? 3 : zoomIntent < 5.5 ? 4 : 5;
       if (level === semanticLevel) return;
+      // A deeper zoom on a selected file drills into its actual symbols and
+      // dependencies; zooming the project root never fabricates symbol nodes.
+      var selectedNode = nodes.get(selected);
+      if (level >= 3 && selectedNode && selectedNode.kind === 'file' && selected !== activeRoot.id && focusHistory.length < 12) {
+        var intent = zoomIntent;
+        focusView(selected);
+        zoomIntent = intent;
+      }
       semanticLevel = level;
       var protectedIds = new Set(), ancestor = selected;
       while (ancestor) { protectedIds.add(ancestor); if (ancestor === activeRoot.id) break; ancestor = parentById.get(ancestor); }
@@ -567,6 +575,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
     }
 
     function exportSvg() {
+      if (typeof world.getAnimations === 'function') world.getAnimations({ subtree: true }).forEach(function (animation) { animation.cancel(); });
       var margin = 30, header = 65, width = Math.max(760, Math.ceil(sceneBounds.width + margin * 2)), height = Math.ceil(sceneBounds.height + margin * 2 + header);
       var clone = world.cloneNode(true); clone.removeAttribute('transform');
       var originalElements = world.querySelectorAll('*'), clonedElements = clone.querySelectorAll('*');

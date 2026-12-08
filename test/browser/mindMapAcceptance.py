@@ -76,7 +76,10 @@ with sync_playwright() as playwright:
 
             host.locator('[data-mm-action="collapse"]').click()
             overview = nodes.count()
+            before_positions = host.locator('[data-mm-node]').evaluate_all("nodes => Object.fromEntries(nodes.map(n => [n.dataset.mmNode,n.getAttribute('transform')]))")
             host.locator('[data-mm-action="expand"]').click()
+            after_positions = host.locator('[data-mm-node]').evaluate_all("nodes => Object.fromEntries(nodes.map(n => [n.dataset.mmNode,n.getAttribute('transform')]))")
+            assert all(after_positions[key] == value for key, value in before_positions.items()), "Radial branch positions must not move when expanded"
             assert nodes.count() > overview
             tree = page.locator("#dm-mindmap-data").evaluate("e => { const d=JSON.parse(e.textContent); return d.ai || d.local; }")
             assert nodes.count() == tree["nodeCount"]
@@ -129,6 +132,20 @@ with sync_playwright() as playwright:
             expect(host.locator('#dm-mm-file-card a[href="../src/security/credentials.ts#L2"]')).to_have_count(1 if name != "ai" else 2)
             expect(host.locator("#dm-mm-coverage")).to_contain_text(f'{metadata["files"]} of {metadata["files"]}')
             assert host.locator('[data-mm-node][aria-selected="true"]').count() == 1
+            if name != "ai":
+                selected_id = host.locator('[data-mm-node][aria-selected="true"]').get_attribute("data-mm-node")
+                host.locator('[data-mm-action="focus"]').click()
+                expect(host.locator('#dm-mm-breadcrumb')).to_contain_text("credentials.ts")
+                expect(host.locator('.dm-mm-root')).to_have_attribute("transform", "translate(0 0)")
+                expect(host.locator('[data-mm-action="back"]')).to_be_enabled()
+                host.locator('[data-mm-action="zoom-in"]').click()
+                host.locator('[data-mm-action="zoom-in"]').click()
+                expect(host.locator('[data-mm-node]', has_text="readKey")).to_have_count(1)
+                host.locator('[data-mm-action="dependencies"]').click()
+                expect(host.locator('[data-mm-relation="selected"]')).not_to_have_count(0)
+                host.locator('[data-mm-action="dependencies"]').click()
+                host.locator('[data-mm-action="back"]').click()
+                expect(host.locator('[data-mm-node][aria-selected="true"]')).to_have_attribute("data-mm-node", selected_id)
             host.locator('[data-mm-action="next"]').click()
             expect(host.locator("#dm-mm-search-count")).to_contain_text("2/")
             host.locator('[data-mm-action="previous"]').click()
