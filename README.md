@@ -15,6 +15,20 @@ Generate searchable **Markdown and HTML documentation** for a workspace, folder,
 
 600+ Marketplace downloads and counting.
 
+<table>
+  <tr>
+    <td width="33%" align="center">
+      <a href="#quick-start"><img src="resources/readme/local-first.png" alt="Local-first — no API key required; source-grounded output" width="300"></a>
+    </td>
+    <td width="33%" align="center">
+      <a href="#project-map"><img src="resources/readme/project-map.png" alt="Project map — architecture, entry points, and dependencies" width="300"></a>
+    </td>
+    <td width="33%" align="center">
+      <a href="#quick-start"><img src="resources/readme/optional-ai.png" alt="Optional AI — local models or cloud APIs when you choose" width="300"></a>
+    </td>
+  </tr>
+</table>
+
 ## Quick start
 
 1. Install DocuMint in VS Code 1.146.0 or later. For an offline installation, download the VSIX from Releases and use **Extensions → Install from VSIX**.
@@ -35,9 +49,17 @@ The offline Project Map uses the same source analysis in both modes and makes ze
 
 ![DocuMint Project Map in Local mode](resources/readme/documint-project-map-local.png)
 
-This branch includes the interactive tree. More screenshots from the published 1.0.11 report:
+### Report screenshots
 
-[At a glance](https://raw.githubusercontent.com/Wonderer-Tech/documint/main/resources/Screenshot%20From%202026-10-01%2012-18-49.png) · [Big picture](https://raw.githubusercontent.com/Wonderer-Tech/documint/main/resources/Screenshot%20From%202026-10-01%2012-19-21.png) · [What's inside](https://raw.githubusercontent.com/Wonderer-Tech/documint/main/resources/Screenshot%20From%202026-10-01%2012-20-05.png) · [Start here](https://raw.githubusercontent.com/Wonderer-Tech/documint/main/resources/Screenshot%20From%202026-10-01%2012-20-27.png) · [Dependency reach](https://raw.githubusercontent.com/Wonderer-Tech/documint/main/resources/Screenshot%20From%202026-10-01%2012-20-38.png)
+![DocuMint 1.0.11 At a glance](https://raw.githubusercontent.com/Wonderer-Tech/documint/main/resources/Screenshot%20From%202026-10-01%2012-18-49.png)
+
+![DocuMint 1.0.11 Big picture](https://raw.githubusercontent.com/Wonderer-Tech/documint/main/resources/Screenshot%20From%202026-10-01%2012-19-21.png)
+
+![DocuMint 1.0.11 What's inside](https://raw.githubusercontent.com/Wonderer-Tech/documint/main/resources/Screenshot%20From%202026-10-01%2012-20-05.png)
+
+![DocuMint 1.0.11 Start here](https://raw.githubusercontent.com/Wonderer-Tech/documint/main/resources/Screenshot%20From%202026-10-01%2012-20-27.png)
+
+![DocuMint 1.0.11 Dependency reach](https://raw.githubusercontent.com/Wonderer-Tech/documint/main/resources/Screenshot%20From%202026-10-01%2012-20-38.png)
 
 ## Configuration
 
