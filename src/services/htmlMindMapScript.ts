@@ -28,7 +28,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
     var currentTree, nodes, parentById, depthById, allNodes, collapsed, selected, positions, visibleNodes, references;
     var activeRoot, layoutMode = 'radial', dependencyMode = false, dependencyLayer;
     var focusHistory = [], virtualIds = [], focusSequence = 0, manualBranches = new Set();
-    var zoomIntent = 1, semanticLevel = 1, previousVisible = new Set();
+    var zoomIntent = 1, semanticLevel = 1, previousVisible = new Set(), radialGeometry = new WeakMap();
     var panX = 0, panY = 0, scale = 1, viewportWidth = 0, viewportHeight = 0;
     var matchIds = [], matchIndex = -1, query = '', searchTimer, offMapMatches = new Map();
     var sceneBounds = { x: -120, y: -40, width: 240, height: 80 };
@@ -130,7 +130,8 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
 
     function layout() {
       if (layoutMode === 'tree') { treeLayout(); return; }
-      var all = mindMapRadialPositions(activeRoot, nodeWidth, nodeHeight, palette);
+      var all = radialGeometry.get(activeRoot);
+      if (!all) { all = mindMapRadialPositions(activeRoot, nodeWidth, nodeHeight, palette); radialGeometry.set(activeRoot, all); }
       positions = new Map(); visibleNodes = [];
       (function visit(node) {
         positions.set(node.id, all.get(node.id)); visibleNodes.push(node);
@@ -197,7 +198,8 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
     // File roots expose detected symbols and direct, verified dependencies.
     function createFileFocus(node) {
       var source = node.sources[0], file = source && files.get(source.path);
-      if (!file || node.kind !== 'file') return node;
+      if (node.kind !== 'file' && (node.children.length || !node.sources.length)) return node;
+      if (!file) return node;
       var prefix = 'focus-' + (++focusSequence) + '-', nextId = 0;
       function make(label, kind, refs, kids, description) {
         return { id: prefix + (++nextId), label: label, kind: kind, provenance: 'source', sources: refs, children: kids, description: description };
@@ -206,6 +208,16 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       function group(name, items, total) {
         if (items.length) groups.push(make(name + ' (' + total + ')', 'group', [], items, total > items.length ? 'Showing the first ' + items.length + ' entries; the complete evidence is available in file details.' : undefined));
       }
+      var sourcePaths = Array.from(new Set(node.sources.map(function (item) { return item.path; }))).filter(function (path) { return files.has(path); });
+      if (node.kind !== 'file') {
+        group('Referenced files', sourcePaths.slice(0, 24).map(function (path) {
+          return make(displayFile(path), 'file', [{ path: path }], [], path);
+        }), sourcePaths.length);
+      }
+      // A multi-file concept is not equivalent to its first source file.
+      // It can be explored through Referenced files; a single-file focus can
+      // also expose that file's exact symbols and dependencies.
+      if (sourcePaths.length === 1) {
       group('Symbols', file.symbols.slice(0, 32).map(function (symbol) {
         return make(symbol.name, 'concept', [{ path: file.path, symbol: symbol.name, line: symbol.line }], [], symbol.kind + ' · line ' + symbol.line);
       }), file.symbols.length);
@@ -215,7 +227,10 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
           return make(displayFile(path), 'file', [{ path: path }], [], path);
         }), paths.length);
       });
-      var root = make(displayFile(file.path), 'file', [{ path: file.path }], groups, file.description && file.description.text);
+      }
+      var root = node.kind === 'file'
+        ? make(displayFile(file.path), 'file', [{ path: file.path }], groups, file.description && file.description.text)
+        : { id: prefix + (++nextId), label: node.label, kind: node.kind, provenance: node.provenance, sources: node.sources.slice(), children: groups, description: node.description };
       function register(item, parent, depth) {
         nodes.set(item.id, item); virtualIds.push(item.id); depthById.set(item.id, depth);
         if (parent) parentById.set(item.id, parent.id);
@@ -228,7 +243,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
     function focusView(id) {
       var node = nodes.get(id);
       if (!node || id === activeRoot.id || focusHistory.length >= 12) return;
-      focusHistory.push({ root: activeRoot, collapsed: new Set(collapsed), manual: new Set(manualBranches), selected: selected, virtualCount: virtualIds.length, semanticLevel: semanticLevel, zoomIntent: zoomIntent });
+      focusHistory.push({ root: activeRoot, collapsed: new Set(collapsed), manual: new Set(manualBranches), selected: selected, virtualCount: virtualIds.length, semanticLevel: semanticLevel, zoomIntent: zoomIntent, camera: [panX, panY, scale, viewportWidth, viewportHeight] });
       activeRoot = createFileFocus(node); selected = activeRoot.id; previousVisible.clear();
       manualBranches = new Set(); collapsed = new Set();
       walkTree(activeRoot, function (item, depth) { if (depth >= 1 && item.children.length) collapsed.add(item.id); });
@@ -244,7 +259,11 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       }
       activeRoot = previous.root; collapsed = previous.collapsed; manualBranches = previous.manual; previousVisible.clear();
       selected = previous.selected; semanticLevel = previous.semanticLevel; zoomIntent = previous.zoomIntent;
-      draw(); fit(); focusNode(selected, false, false); announce('Returned to ' + activeRoot.label + '.');
+      draw(); measureViewport();
+      if (previous.camera && previous.camera[3] === viewportWidth && previous.camera[4] === viewportHeight) {
+        panX = previous.camera[0]; panY = previous.camera[1]; scale = previous.camera[2]; updateTransform();
+      } else fit();
+      focusNode(selected, false, false); announce('Returned to ' + activeRoot.label + '.');
     }
     function semanticZoom(factor) {
       if (layoutMode !== 'radial') return;
@@ -254,7 +273,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       // A deeper zoom on a selected file drills into its actual symbols and
       // dependencies; zooming the project root never fabricates symbol nodes.
       var selectedNode = nodes.get(selected), drilled = false;
-      if (level >= 3 && selectedNode && selectedNode.kind === 'file' && selected !== activeRoot.id && focusHistory.length < 12) {
+      if (level >= 3 && selectedNode && (selectedNode.kind === 'file' || (!selectedNode.children.length && selectedNode.sources.length)) && selected !== activeRoot.id && focusHistory.length < 12) {
         var intent = zoomIntent;
         focusView(selected); drilled = true;
         zoomIntent = intent;
@@ -367,7 +386,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
     }
     function fit(readable) {
       measureViewport();
-      scale = Math.max(.001, Math.min(1.15, (viewportWidth - 50) / sceneBounds.width, (viewportHeight - 100) / sceneBounds.height));
+      scale = Math.max(Number.EPSILON, Math.min(1.15, Math.max(1, viewportWidth - 50) / sceneBounds.width, Math.max(1, viewportHeight - 100) / sceneBounds.height));
       panX = viewportWidth / 2 - (sceneBounds.x + sceneBounds.width / 2) * scale;
       panY = (viewportHeight - 45) / 2 - (sceneBounds.y + sceneBounds.height / 2) * scale;
       if (readable === true && viewportWidth < 520 && scale < .85) {
@@ -377,7 +396,8 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       updateTransform();
     }
     function zoom(factor, x, y) {
-      var next = Math.max(.001, Math.min(3, scale * factor));
+      var minScale = Math.min(.001, Math.max(Number.EPSILON, Math.min(viewportWidth / sceneBounds.width, viewportHeight / sceneBounds.height) / 4));
+      var next = Math.max(minScale, Math.min(3, scale * factor));
       panX = x - (x - panX) * next / scale; panY = y - (y - panY) * next / scale;
       scale = next; updateTransform(); semanticZoom(factor);
     }
