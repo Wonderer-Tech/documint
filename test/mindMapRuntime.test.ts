@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import * as crypto from "node:crypto";
 import * as path from "node:path";
 import { runInNewContext } from "node:vm";
-import * as ts from "typescript";
+import { transformSync } from "esbuild";
 import { marked } from "marked";
 import { SourceAnalyzer } from "../src/analyzer/sourceAnalyzer";
 import { DocumentationError, type WorkspaceFile } from "../src/types";
@@ -45,20 +45,21 @@ const compiledModules = new Map<string, string>();
 function runtimeModule(filename: string, dependencies: Record<string, unknown>): Record<string, any> {
   let compiled = compiledModules.get(filename);
   if (!compiled) {
-    compiled = ts.transpileModule(readFileSync(filename, "utf8"), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-    }).outputText;
+    compiled = transformSync(readFileSync(filename, "utf8"), {
+      loader: "ts", format: "cjs", target: "es2020", sourcefile: filename,
+      tsconfigRaw: { compilerOptions: { useDefineForClassFields: false } },
+    }).code;
     compiledModules.set(filename, compiled);
   }
-  const exports: Record<string, any> = {};
+  const module = { exports: {} as Record<string, any> };
   runInNewContext(compiled, {
-    exports, Buffer, Error, console, setTimeout, clearTimeout,
+    module, exports: module.exports, Buffer, Error, console, setTimeout, clearTimeout,
     require(id: string) {
       if (!(id in dependencies)) throw new Error(`Unexpected runtime dependency: ${id}`);
       return dependencies[id];
     },
   }, { filename });
-  return exports;
+  return module.exports;
 }
 
 function boundary() {

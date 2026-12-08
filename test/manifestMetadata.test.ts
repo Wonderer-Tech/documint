@@ -38,7 +38,7 @@ test("manifest activates after startup so first-install review prompting can run
   const activationEvents = (manifest as { activationEvents?: string[] }).activationEvents;
 
   assert.deepEqual(activationEvents, ["onStartupFinished"]);
-  assert.equal(manifest.engines.vscode, "^1.110.0");
+  assert.equal(manifest.engines.vscode, "^1.146.0");
 });
 
 test("manifest commands stay aligned with runtime registration and internal scope commands", () => {

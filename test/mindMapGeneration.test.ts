@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import * as ts from "typescript";
+import { transformSync } from "esbuild";
 import { marked } from "marked";
 import { SourceAnalyzer } from "../src/analyzer/sourceAnalyzer";
 import { buildLocalDocumentationModel } from "../src/services/localDocumentationModel";
@@ -301,10 +301,11 @@ test("configuration drift during the request discards AI output and its cache", 
 test("raw provider prompts honor per-request output ceilings and stricter context limits", async () => {
   // Execute the real BaseAIProvider raw-request method with only its VS Code
   // boundary substituted. No HTTP transport or user credentials are involved.
-  const compiled = ts.transpileModule(readFileSync("src/providers/aiProvider.ts", "utf8"), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-  }).outputText;
-  const exports: Record<string, any> = {};
+  const compiled = transformSync(readFileSync("src/providers/aiProvider.ts", "utf8"), {
+    loader: "ts", format: "cjs", target: "es2020", sourcefile: "src/providers/aiProvider.ts",
+    tsconfigRaw: { compilerOptions: { useDefineForClassFields: false } },
+  }).code;
+  const module = { exports: {} as Record<string, any> };
   const dependencies: Record<string, unknown> = {
     "../config/configuration": { getDocuMintConfiguration: () => ({ get: () => undefined }) },
     "../config/secretStorage": { SecretStorageManager: { getInstance: () => ({}) } },
@@ -315,7 +316,7 @@ test("raw provider prompts honor per-request output ceilings and stricter contex
     "./outputTokenLimitCore": { resolveOutputTokenLimit },
   };
   runInNewContext(compiled, {
-    exports,
+    module, exports: module.exports,
     require(id: string) {
       if (!(id in dependencies)) throw new Error(`Unexpected provider dependency: ${id}`);
       return dependencies[id];
@@ -324,7 +325,7 @@ test("raw provider prompts honor per-request output ceilings and stricter contex
     setTimeout,
     clearTimeout,
   });
-  class CapturingProvider extends exports.BaseAIProvider {
+  class CapturingProvider extends module.exports.BaseAIProvider {
     name = "test";
     isLocal = true;
     contextWindow = 20_000;
@@ -351,11 +352,12 @@ test("actual AI conversion maps only scanned file metadata to navigable headings
   const sourceFiles = paths.map((path) => ({ path, language: "typescript", content: "export const value = 1;" }));
   const model = buildLocalDocumentationModel("Converter fixture", sourceFiles, new SourceAnalyzer().analyzeProject(sourceFiles));
   const map = buildLocalMindMap(model);
-  const compiled = ts.transpileModule(readFileSync("src/services/docGeneratorBase.ts", "utf8"), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-  }).outputText;
+  const compiled = transformSync(readFileSync("src/services/docGeneratorBase.ts", "utf8"), {
+    loader: "ts", format: "cjs", target: "es2020", sourcefile: "src/services/docGeneratorBase.ts",
+    tsconfigRaw: { compilerOptions: { useDefineForClassFields: false } },
+  }).code;
   let options: { contentHtml: string; tocHtml: string; mindMap: unknown } | undefined;
-  const exports: Record<string, any> = {};
+  const module = { exports: {} as Record<string, any> };
   const dependencies: Record<string, unknown> = {
     marked: { marked },
     "./markdownEscaping": { escapeRawHtmlOutsideMarkdownCode },
@@ -363,12 +365,12 @@ test("actual AI conversion maps only scanned file metadata to navigable headings
     "./htmlTemplate": { generateHtmlTemplate(value: typeof options) { options = value; return "rendered"; } },
   };
   runInNewContext(compiled, {
-    exports,
+    module, exports: module.exports,
     require: (id: string) => dependencies[id] ?? {},
     Buffer,
   });
   // Bypass the VS Code constructor but execute the real formatter and converter.
-  const generator = Object.create(exports.DocGeneratorService.prototype);
+  const generator = Object.create(module.exports.DocGeneratorService.prototype);
   const markdown = "# Project title\n\n# src/failed.ts\n\nProvider prose alone is not a source heading.\n\n" +
     generator.formatFileDocumentationSection(sourceFiles[0], "## Overview\n\nSource-backed details.") +
     generator.formatFailedFileDocumentationSection(sourceFiles[1], new Error("Unavailable")) +

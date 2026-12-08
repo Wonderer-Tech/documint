@@ -16,9 +16,9 @@ Stars and Marketplace ratings are appreciated but **never** required for reporti
 
 Prerequisites:
 
-- Node.js 18+
+- Node.js 24.11+ (recommended), or the 22.x line at 22.18+
 - npm 9+
-- VS Code 1.110.0+
+- VS Code 1.146.0+
 
 Install and run the normal development gate:
 

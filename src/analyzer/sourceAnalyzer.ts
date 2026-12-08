@@ -33,7 +33,7 @@ const JAVASCRIPT_LIKE_LANGUAGES = new Set([
 /**
  * Public analyzer facade.
  *
- * JS/TS-family files are analyzed with the TypeScript compiler AST so
+ * JS/TS-family files are analyzed with Babel's JavaScript/TypeScript AST so
  * multiline imports/declarations, modifiers, declaration scope, and class
  * methods are represented structurally. Other languages keep the existing
  * cross-language analyzer. The facade also resolves modern Node/TypeScript

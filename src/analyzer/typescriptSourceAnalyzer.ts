@@ -1,4 +1,5 @@
-import * as ts from "typescript";
+import { parse, type ParserOptions } from "@babel/parser";
+import type * as t from "@babel/types";
 import type { WorkspaceFile } from "../types";
 import type {
   FileAnalysis,
@@ -6,19 +7,11 @@ import type {
   SourceImport,
   SourceSymbol,
   SourceSymbolKind,
-  SourceSymbolScope,
   TodoComment,
 } from "./sourceAnalyzer";
 
 const JAVASCRIPT_LIKE_EXTENSIONS = new Set([
-  "ts",
-  "tsx",
-  "mts",
-  "cts",
-  "js",
-  "jsx",
-  "mjs",
-  "cjs",
+  "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs",
 ]);
 
 export function isJavaScriptLikeWorkspaceFile(file: WorkspaceFile): boolean {
@@ -26,746 +19,427 @@ export function isJavaScriptLikeWorkspaceFile(file: WorkspaceFile): boolean {
   return JAVASCRIPT_LIKE_EXTENSIONS.has(extension);
 }
 
-export function analyzeJavaScriptLikeFile(
-  file: WorkspaceFile,
-): FileAnalysis {
-  const sourceFile = ts.createSourceFile(
-    file.path,
-    file.content,
-    ts.ScriptTarget.Latest,
-    true,
-    scriptKindForPath(file.path),
-  );
-
+export function analyzeJavaScriptLikeFile(file: WorkspaceFile): FileAnalysis {
+  // TypeScript 7 supplies the build checker. The runtime parser is portable JS,
+  // so source analysis does not launch a native compiler in the extension host.
+  const parsed = parseSource(file);
   const imports: SourceImport[] = [];
   const symbols: SourceSymbol[] = [];
-  const explicitExportNames = collectExplicitExportNames(sourceFile);
-  const explicitFileDescription = extractExplicitFileDescription(
-    sourceFile,
-    file.content,
-  );
+  const environment = new Set<string>();
 
-  for (const statement of sourceFile.statements) {
-    collectStaticImport(statement, sourceFile, imports);
-    collectExplicitExportSymbols(statement, sourceFile, symbols);
-    collectTopLevelSymbols(
-      statement,
-      sourceFile,
-      symbols,
-      explicitExportNames,
-    );
+  if (parsed) {
+    const explicitExportNames = collectExplicitExportNames(parsed.program);
+    for (const statement of parsed.program.body) {
+      collectStaticImport(statement, imports);
+      collectExplicitExportSymbols(statement, file.content, symbols);
+      collectTopLevelSymbols(statement, file.content, symbols, explicitExportNames);
+    }
+    visitNodes(parsed.program, (node) => {
+      collectDynamicImport(node, imports);
+      collectEnvironmentReference(node, environment);
+    });
   }
 
-  collectDynamicImports(sourceFile, imports);
-
   const uniqueFileSymbols = uniqueSymbols(symbols);
-  const description =
-    explicitFileDescription ??
-    inferSingleExportDescription(uniqueFileSymbols);
-
   return {
     path: file.path,
     language: file.language,
-    imports: uniqueImports(
-      imports.sort((a, b) => a.line - b.line),
-    ),
+    imports: uniqueImports(imports.sort((a, b) => a.line - b.line)),
     symbols: uniqueFileSymbols,
-    todos: collectTodoComments(file, sourceFile),
-    description,
+    todos: collectTodoComments(parsed?.comments ?? []),
+    description:
+      (parsed && extractExplicitFileDescription(parsed)) ??
+      inferSingleExportDescription(uniqueFileSymbols),
     referencedEnvironmentVariables:
-      collectReferencedEnvironmentVariables(sourceFile),
+      Array.from(environment).sort((a, b) => a.localeCompare(b)),
   };
 }
 
-function collectReferencedEnvironmentVariables(
-  sourceFile: ts.SourceFile,
-): string[] {
-  const names = new Set<string>();
+function parseSource(file: WorkspaceFile): t.File | undefined {
+  const extension = file.path.split(".").pop()?.toLowerCase() ?? "";
+  const typed = ["ts", "tsx", "mts", "cts"].includes(extension);
+  const plugins: NonNullable<ParserOptions["plugins"]> = [
+    "decorators-legacy", "decoratorAutoAccessors", "deferredImportEvaluation",
+  ];
+  if (typed) plugins.push(["typescript", { dts: /\.d\.[cm]?ts$/i.test(file.path) }]);
+  if (["tsx", "jsx", "js", "mjs", "cjs"].includes(extension)) plugins.push("jsx");
+  const options: ParserOptions = {
+    sourceType: "unambiguous",
+    sourceFilename: file.path,
+    errorRecovery: true,
+    allowAwaitOutsideFunction: true,
+    allowReturnOutsideFunction: true,
+    allowUndeclaredExports: true,
+    plugins,
+  };
+  const standardDecorators: ParserOptions = {
+    ...options,
+    plugins: plugins.map((plugin) => plugin === "decorators-legacy" ? "decorators" : plugin),
+  };
 
-  const isProcessEnv = (node: ts.Expression): boolean =>
-    ts.isPropertyAccessExpression(node) &&
-    ts.isIdentifier(node.expression) &&
-    node.expression.text === "process" &&
-    node.name.text === "env";
-
-  const isImportMetaEnv = (node: ts.Expression): boolean =>
-    ts.isPropertyAccessExpression(node) &&
-    ts.isMetaProperty(node.expression) &&
-    node.expression.keywordToken === ts.SyntaxKind.ImportKeyword &&
-    node.expression.name.text === "meta" &&
-    node.name.text === "env";
-
-  const visit = (node: ts.Node): void => {
-    if (
-      ts.isPropertyAccessExpression(node) &&
-      (isProcessEnv(node.expression) || isImportMetaEnv(node.expression))
-    ) {
-      names.add(node.name.text);
-    } else if (
-      ts.isElementAccessExpression(node) &&
-      isProcessEnv(node.expression) &&
-      node.argumentExpression &&
-      (ts.isStringLiteral(node.argumentExpression) ||
-        ts.isNoSubstitutionTemplateLiteral(node.argumentExpression))
-    ) {
-      const value = node.argumentExpression.text;
-      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(value)) {
-        names.add(value);
+  let end = file.content.length;
+  // Recoverable errors retain Babel's structural tree. An unfinished string or
+  // declaration can still throw: retry only exact prefixes ending on earlier
+  // lines, with a fixed work bound. Never parse suffixes as module-level code or
+  // invent facts from regex matches. An unparseable file must not abort a scan.
+  for (let attempt = 0; attempt < 12; attempt++) {
+    let furthestError = 0;
+    for (const dialect of [options, standardDecorators]) {
+      try {
+        return parse(file.content.slice(0, end), dialect);
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) {
+          // Deeply nested or oversized malformed input can exhaust parser stack.
+          if (error instanceof RangeError) return undefined;
+          throw error;
+        }
+        const position = "pos" in error && typeof error.pos === "number"
+          ? Math.min(end, error.pos)
+          : end;
+        furthestError = Math.max(furthestError, position);
       }
     }
-    ts.forEachChild(node, visit);
-  };
-
-  ts.forEachChild(sourceFile, visit);
-  return Array.from(names).sort((a, b) => a.localeCompare(b));
+    end = file.content.lastIndexOf("\n", Math.max(0, furthestError - 1));
+    if (end <= 0) return undefined;
+  }
+  return undefined;
 }
 
-function collectTodoComments(
-  file: WorkspaceFile,
-  sourceFile: ts.SourceFile,
-): TodoComment[] {
-  const extension = file.path.split(".").pop()?.toLowerCase();
-  const variant =
-    extension === "tsx" || extension === "jsx"
-      ? ts.LanguageVariant.JSX
-      : ts.LanguageVariant.Standard;
-  const scanner = ts.createScanner(
-    ts.ScriptTarget.Latest,
-    false,
-    variant,
-    file.content,
-  );
-  const todos: TodoComment[] = [];
-
-  for (
-    let token = scanner.scan();
-    token !== ts.SyntaxKind.EndOfFileToken;
-    token = scanner.scan()
+function collectStaticImport(statement: t.Statement, imports: SourceImport[]): void {
+  if (statement.type === "ImportDeclaration") {
+    imports.push({
+      source: statement.source.value,
+      line: lineOf(statement),
+      symbols: uniqueStrings(statement.specifiers.map((specifier) =>
+        specifier.type === "ImportSpecifier"
+          ? namedText(specifier.imported)
+          : specifier.local.name,
+      )),
+    });
+  } else if (
+    (statement.type === "ExportNamedDeclaration" || statement.type === "ExportAllDeclaration") &&
+    statement.source
   ) {
-    if (
-      token !== ts.SyntaxKind.SingleLineCommentTrivia &&
-      token !== ts.SyntaxKind.MultiLineCommentTrivia
-    ) {
-      continue;
+    imports.push({
+      source: statement.source.value,
+      line: lineOf(statement),
+      symbols: statement.type === "ExportNamedDeclaration"
+        ? uniqueStrings(statement.specifiers.map((specifier) =>
+            specifier.type === "ExportSpecifier"
+              ? namedText(specifier.local)
+              : namedText(specifier.exported),
+          ))
+        : [],
+    });
+  } else if (
+    statement.type === "TSImportEqualsDeclaration" &&
+    statement.moduleReference.type === "TSExternalModuleReference"
+  ) {
+    imports.push({
+      source: statement.moduleReference.expression.value,
+      line: lineOf(statement),
+      symbols: [statement.id.name],
+    });
+  }
+}
+
+function collectDynamicImport(node: t.Node, imports: SourceImport[]): void {
+  let argument: t.Node | null | undefined;
+  if (node.type === "ImportExpression") {
+    argument = node.source;
+  } else if (
+    node.type === "CallExpression" &&
+    node.callee.type === "Identifier" &&
+    node.callee.name === "require"
+  ) {
+    argument = node.arguments[0];
+  }
+  const source = argument && staticString(argument);
+  if (source !== undefined && source !== null) {
+    imports.push({ source, line: lineOf(node), symbols: [] });
+  }
+}
+
+function collectEnvironmentReference(node: t.Node, names: Set<string>): void {
+  if (node.type !== "MemberExpression" && node.type !== "OptionalMemberExpression") return;
+  const object = node.object;
+  if (object.type !== "MemberExpression" && object.type !== "OptionalMemberExpression") return;
+  if (object.computed || object.property.type !== "Identifier" || object.property.name !== "env") return;
+  const processEnv = object.object.type === "Identifier" && object.object.name === "process";
+  const importMetaEnv = object.object.type === "MetaProperty" &&
+    object.object.meta.name === "import" && object.object.property.name === "meta";
+  if (!processEnv && !importMetaEnv) return;
+  if (!node.computed && node.property.type === "Identifier") {
+    names.add(node.property.name);
+    return;
+  }
+  const name = node.computed && processEnv ? staticString(node.property) : undefined;
+  if (name && /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) names.add(name);
+}
+
+function staticString(node: t.Node): string | undefined {
+  if (node.type === "StringLiteral") return node.value;
+  if (node.type === "TemplateLiteral" && node.expressions.length === 0) {
+    return node.quasis[0]?.value.cooked ?? undefined;
+  }
+  return undefined;
+}
+
+const NON_CHILD_KEYS = new Set([
+  "loc", "extra", "leadingComments", "innerComments", "trailingComments",
+  "comments", "tokens", "errors",
+]);
+
+function visitNodes(root: t.Node, visit: (node: t.Node) => void): void {
+  const stack = [root];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    visit(node);
+    const children: t.Node[] = [];
+    for (const [key, value] of Object.entries(node)) {
+      if (NON_CHILD_KEYS.has(key)) continue;
+      if (Array.isArray(value)) {
+        for (const item of value) if (isNode(item)) children.push(item);
+      } else if (isNode(value)) {
+        children.push(value);
+      }
     }
+    for (let index = children.length - 1; index >= 0; index--) stack.push(children[index]);
+  }
+}
 
-    const startLine =
-      sourceFile.getLineAndCharacterOfPosition(scanner.getTokenPos()).line + 1;
-    const commentLines = scanner
-      .getTokenText()
-      .replace(/^\/\//, "")
-      .replace(/^\/\*/, "")
-      .replace(/\*\/$/, "")
-      .split(/\r?\n/);
+function isNode(value: unknown): value is t.Node {
+  return value !== null && typeof value === "object" &&
+    "type" in value && typeof value.type === "string";
+}
 
-    commentLines.forEach((rawLine, index) => {
+function collectTodoComments(comments: t.Comment[]): TodoComment[] {
+  const todos: TodoComment[] = [];
+  for (const comment of comments) {
+    comment.value.split(/\r?\n/).forEach((rawLine, index) => {
       const line = rawLine.replace(/^\s*\*\s?/, "").trim();
       const match = line.match(/\b(TODO|FIXME|HACK)\b[:\s-]*(.+)$/i);
-      if (!match) {
-        return;
-      }
-      todos.push({
-        line: startLine + index,
+      if (match) todos.push({
+        line: (comment.loc?.start.line ?? 1) + index,
         text: `${match[1].toUpperCase()}: ${match[2].trim()}`,
       });
     });
   }
-
   return todos;
 }
 
-function extractExplicitFileDescription(
-  sourceFile: ts.SourceFile,
-  content: string,
-): SourceDescription | undefined {
-  const firstStatement = sourceFile.statements[0];
-  const boundary = firstStatement
-    ? firstStatement.getStart(sourceFile)
-    : content.length;
-  const prefix = content.slice(0, boundary);
-  const blocks = Array.from(prefix.matchAll(/\/\*\*([\s\S]*?)\*\//g));
-
-  for (const block of blocks) {
-    const raw = block[1] ?? "";
-    if (!/@(?:file|module)\b/.test(raw)) {
-      continue;
-    }
-
-    const text = cleanJSDocSummary(raw);
-    if (!text) {
-      continue;
-    }
-
-    const offset = block.index ?? 0;
-    return {
-      text,
-      source: "file-comment",
-      line:
-        sourceFile.getLineAndCharacterOfPosition(offset).line + 1,
-    };
+function extractExplicitFileDescription(parsed: t.File): SourceDescription | undefined {
+  const boundary = Math.min(
+    parsed.program.body[0]?.start ?? Infinity,
+    parsed.program.directives[0]?.start ?? Infinity,
+  );
+  for (const comment of parsed.comments ?? []) {
+    if ((comment.start ?? 0) >= boundary) break;
+    if (comment.type !== "CommentBlock" || !comment.value.startsWith("*") ||
+      !/@(?:file|module)\b/.test(comment.value)) continue;
+    const text = cleanJSDocSummary(comment.value.slice(1));
+    if (text) return { text, source: "file-comment", line: comment.loc?.start.line ?? 1 };
   }
-
   return undefined;
 }
 
-function declarationDescription(
-  node: ts.Node,
-  sourceFile: ts.SourceFile,
-): SourceDescription | undefined {
-  const leading = sourceFile.text.slice(
-    node.getFullStart(),
-    node.getStart(sourceFile),
-  );
-  const blocks = Array.from(leading.matchAll(/\/\*\*([\s\S]*?)\*\//g));
-  const block = blocks[blocks.length - 1];
-  if (!block) {
-    return undefined;
+function declarationDescription(node: t.Node): SourceDescription | undefined {
+  const comments = node.leadingComments ?? [];
+  for (let index = comments.length - 1; index >= 0; index--) {
+    const comment = comments[index];
+    if (comment.type !== "CommentBlock" || !comment.value.startsWith("*")) continue;
+    const text = cleanJSDocSummary(comment.value.slice(1));
+    return text ? {
+      text, source: "declaration-comment", line: comment.loc?.start.line ?? 1,
+    } : undefined;
   }
-
-  const text = cleanJSDocSummary(block[1] ?? "");
-  if (!text) {
-    return undefined;
-  }
-
-  const absoluteOffset = node.getFullStart() + (block.index ?? 0);
-  return {
-    text,
-    source: "declaration-comment",
-    line:
-      sourceFile.getLineAndCharacterOfPosition(absoluteOffset).line + 1,
-  };
+  return undefined;
 }
 
 function cleanJSDocSummary(value: string): string {
-  const lines = value
-    .split(/\r?\n/)
-    .map((line) => line.replace(/^\s*\*\s?/, "").trim());
-
+  const lines = value.split(/\r?\n/).map((line) => line.replace(/^\s*\*\s?/, "").trim());
   const summary: string[] = [];
   for (const line of lines) {
     if (!line) {
-      if (summary.length > 0) {
-        summary.push("");
-      }
+      if (summary.length > 0) summary.push("");
       continue;
     }
-
     const fileTag = line.match(/^@(?:file|module)\b\s*(.*)$/);
     if (fileTag) {
-      if (fileTag[1]) {
-        summary.push(fileTag[1]);
-      }
+      if (fileTag[1]) summary.push(fileTag[1]);
       continue;
     }
-
-    if (line.startsWith("@")) {
-      break;
-    }
+    if (line.startsWith("@")) break;
     summary.push(line);
   }
-
-  return summary
-    .join(" ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 500);
+  return summary.join(" ").replace(/\s+/g, " ").trim().slice(0, 500);
 }
 
-function inferSingleExportDescription(
-  symbols: SourceSymbol[],
-): SourceDescription | undefined {
-  const exported = symbols.filter(
-    (symbol) => symbol.exported && symbol.scope === "module",
-  );
-  if (exported.length !== 1) {
-    return undefined;
-  }
-
-  return exported[0].description
-    ? {
-        ...exported[0].description,
-        source: "declaration-comment",
-      }
+function inferSingleExportDescription(symbols: SourceSymbol[]): SourceDescription | undefined {
+  const exported = symbols.filter((symbol) => symbol.exported && symbol.scope === "module");
+  return exported.length === 1 && exported[0].description
+    ? { ...exported[0].description, source: "declaration-comment" }
     : undefined;
 }
 
-function scriptKindForPath(filePath: string): ts.ScriptKind {
-  const extension = filePath.split(".").pop()?.toLowerCase();
-  switch (extension) {
-    case "tsx":
-      return ts.ScriptKind.TSX;
-    case "jsx":
-      return ts.ScriptKind.JSX;
-    case "js":
-    case "mjs":
-    case "cjs":
-      return ts.ScriptKind.JS;
-    default:
-      return ts.ScriptKind.TS;
-  }
-}
-
-function collectStaticImport(
-  statement: ts.Statement,
-  sourceFile: ts.SourceFile,
-  imports: SourceImport[],
-): void {
-  if (ts.isImportDeclaration(statement) && ts.isStringLiteralLike(statement.moduleSpecifier)) {
-    imports.push({
-      source: statement.moduleSpecifier.text,
-      line: lineOf(statement, sourceFile),
-      symbols: importClauseSymbols(statement.importClause),
-    });
-    return;
-  }
-
-  if (ts.isExportDeclaration(statement) && statement.moduleSpecifier && ts.isStringLiteralLike(statement.moduleSpecifier)) {
-    imports.push({
-      source: statement.moduleSpecifier.text,
-      line: lineOf(statement, sourceFile),
-      symbols: exportClauseSymbols(statement.exportClause),
-    });
-  }
-}
-
-function importClauseSymbols(clause: ts.ImportClause | undefined): string[] {
-  if (!clause) {
-    return [];
-  }
-
-  const symbols: string[] = [];
-  if (clause.name) {
-    symbols.push(clause.name.text);
-  }
-
-  const bindings = clause.namedBindings;
-  if (bindings && ts.isNamespaceImport(bindings)) {
-    symbols.push(bindings.name.text);
-  } else if (bindings && ts.isNamedImports(bindings)) {
-    for (const element of bindings.elements) {
-      symbols.push((element.propertyName ?? element.name).text);
-    }
-  }
-
-  return uniqueStrings(symbols);
-}
-
-function exportClauseSymbols(
-  clause: ts.NamedExportBindings | undefined,
-): string[] {
-  if (!clause) {
-    return [];
-  }
-
-  if (ts.isNamespaceExport(clause)) {
-    return [clause.name.text];
-  }
-
-  return uniqueStrings(
-    clause.elements.map((element) => (element.propertyName ?? element.name).text),
-  );
-}
-
-function collectDynamicImports(
-  sourceFile: ts.SourceFile,
-  imports: SourceImport[],
-): void {
-  const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && node.arguments.length > 0) {
-      const first = node.arguments[0];
-      const isDynamicImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
-      const isRequire =
-        ts.isIdentifier(node.expression) && node.expression.text === "require";
-
-      if (
-        (isDynamicImport || isRequire) &&
-        (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))
-      ) {
-        imports.push({
-          source: first.text,
-          line: lineOf(node, sourceFile),
-          symbols: [],
-        });
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-
-  ts.forEachChild(sourceFile, visit);
-}
-
-function collectExplicitExportSymbols(
-  statement: ts.Statement,
-  sourceFile: ts.SourceFile,
-  symbols: SourceSymbol[],
-): void {
-  if (
-    !ts.isExportDeclaration(statement) ||
-    !statement.exportClause
-  ) {
-    return;
-  }
-
-  if (ts.isNamespaceExport(statement.exportClause)) {
-    symbols.push({
-      name: statement.exportClause.name.text,
-      kind: "export",
-      line: lineOf(statement.exportClause, sourceFile),
-      exported: true,
-      signature: normalizeSignature(statement.getText(sourceFile)),
-      scope: "module",
-      description: declarationDescription(statement, sourceFile),
-    });
-    return;
-  }
-
-  for (const element of statement.exportClause.elements) {
-    const originalName = (element.propertyName ?? element.name).text;
-    const exportedName = element.name.text;
-    const crossesModuleBoundary = Boolean(statement.moduleSpecifier);
-    const isAlias = exportedName !== originalName;
-
-    if (!crossesModuleBoundary && !isAlias) {
-      continue;
-    }
-
-    symbols.push({
-      name: exportedName,
-      kind: "export",
-      line: lineOf(element, sourceFile),
-      exported: true,
-      signature: normalizeSignature(statement.getText(sourceFile)),
-      scope: "module",
-      description: declarationDescription(statement, sourceFile),
-    });
-  }
-}
-
-function collectExplicitExportNames(sourceFile: ts.SourceFile): Set<string> {
+function collectExplicitExportNames(program: t.Program): Set<string> {
   const exported = new Set<string>();
-
-  for (const statement of sourceFile.statements) {
-    if (
-      ts.isExportDeclaration(statement) &&
-      !statement.moduleSpecifier &&
-      statement.exportClause &&
-      ts.isNamedExports(statement.exportClause)
-    ) {
-      for (const element of statement.exportClause.elements) {
-        exported.add((element.propertyName ?? element.name).text);
+  for (const statement of program.body) {
+    if (statement.type === "ExportNamedDeclaration" && !statement.source) {
+      for (const specifier of statement.specifiers) {
+        if (specifier.type === "ExportSpecifier") exported.add(namedText(specifier.local));
       }
-      continue;
-    }
-
-    if (
-      ts.isExportAssignment(statement) &&
-      !statement.isExportEquals &&
-      ts.isIdentifier(statement.expression)
-    ) {
-      exported.add(statement.expression.text);
+    } else if (statement.type === "ExportDefaultDeclaration" && statement.declaration.type === "Identifier") {
+      exported.add(statement.declaration.name);
     }
   }
-
   return exported;
 }
 
+function collectExplicitExportSymbols(
+  statement: t.Statement,
+  content: string,
+  symbols: SourceSymbol[],
+): void {
+  if (statement.type !== "ExportNamedDeclaration") return;
+  for (const specifier of statement.specifiers) {
+    const name = namedText(specifier.exported);
+    if (specifier.type === "ExportSpecifier" && !statement.source && name === namedText(specifier.local)) continue;
+    symbols.push({
+      name, kind: "export", line: lineOf(specifier), exported: true,
+      signature: normalizeSignature(sourceText(statement, content)), scope: "module",
+      description: declarationDescription(statement),
+    });
+  }
+}
+
 function collectTopLevelSymbols(
-  statement: ts.Statement,
-  sourceFile: ts.SourceFile,
+  statement: t.Statement,
+  content: string,
   symbols: SourceSymbol[],
   explicitExportNames: Set<string>,
 ): void {
-  if (ts.isFunctionDeclaration(statement) && statement.name) {
-    symbols.push(
-      symbolFromNamedDeclaration(
-        statement,
-        statement.name.text,
-        "function",
-        "module",
-        sourceFile,
-        explicitExportNames,
-      ),
-    );
-    return;
+  const exported = statement.type === "ExportNamedDeclaration" || statement.type === "ExportDefaultDeclaration";
+  const declaration = exported ? statement.declaration : statement;
+  if (!declaration) return;
+  let kind: SourceSymbolKind;
+  switch (declaration.type) {
+    case "FunctionDeclaration":
+    case "TSDeclareFunction": kind = "function"; break;
+    case "ClassDeclaration": kind = "class"; break;
+    case "TSInterfaceDeclaration": kind = "interface"; break;
+    case "TSTypeAliasDeclaration": kind = "type"; break;
+    case "TSEnumDeclaration": kind = "enum"; break;
+    case "VariableDeclaration":
+      collectVariables(declaration, statement, content, symbols, explicitExportNames, exported);
+      return;
+    default: return;
   }
-
-  if (ts.isClassDeclaration(statement) && statement.name) {
-    symbols.push(
-      symbolFromNamedDeclaration(
-        statement,
-        statement.name.text,
-        "class",
-        "module",
-        sourceFile,
-        explicitExportNames,
-      ),
-    );
-    collectClassMethods(statement, sourceFile, symbols);
-    return;
-  }
-
-  if (ts.isInterfaceDeclaration(statement)) {
-    symbols.push(
-      symbolFromNamedDeclaration(
-        statement,
-        statement.name.text,
-        "interface",
-        "module",
-        sourceFile,
-        explicitExportNames,
-      ),
-    );
-    return;
-  }
-
-  if (ts.isTypeAliasDeclaration(statement)) {
-    symbols.push(
-      symbolFromNamedDeclaration(
-        statement,
-        statement.name.text,
-        "type",
-        "module",
-        sourceFile,
-        explicitExportNames,
-      ),
-    );
-    return;
-  }
-
-  if (ts.isEnumDeclaration(statement)) {
-    symbols.push(
-      symbolFromNamedDeclaration(
-        statement,
-        statement.name.text,
-        "enum",
-        "module",
-        sourceFile,
-        explicitExportNames,
-      ),
-    );
-    return;
-  }
-
-  if (ts.isVariableStatement(statement)) {
-    const declarationKind: SourceSymbolKind =
-      statement.declarationList.flags & ts.NodeFlags.Const
-        ? "constant"
-        : "variable";
-    const statementExported = hasExportModifier(statement);
-
-    for (const declaration of statement.declarationList.declarations) {
-      const names = bindingNames(declaration.name);
-      if (names.length === 0) {
-        continue;
-      }
-
-      for (const name of names) {
-        const initializer = declaration.initializer;
-        const kind: SourceSymbolKind =
-          ts.isIdentifier(declaration.name) &&
-          initializer &&
-          (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))
-            ? "function"
-            : declarationKind;
-
-        symbols.push({
-          name,
-          kind,
-          line: lineOf(declaration, sourceFile),
-          exported: statementExported || explicitExportNames.has(name),
-          signature: ts.isIdentifier(declaration.name)
-            ? variableSignature(statement, declaration, sourceFile)
-            : normalizeSignature(statement.getText(sourceFile)),
-          scope: "module",
-          description:
-            statement.declarationList.declarations.length === 1 &&
-            names.length === 1
-              ? declarationDescription(statement, sourceFile)
-              : undefined,
-        });
-      }
-    }
-  }
+  if (!declaration.id) return;
+  const name = declaration.id.name;
+  symbols.push({
+    name, kind, line: lineOf(statement), exported: exported || explicitExportNames.has(name),
+    signature: declarationSignature(declaration, content, statement.start), scope: "module",
+    description: declarationDescription(statement) ?? declarationDescription(declaration),
+  });
+  if (declaration.type === "ClassDeclaration") collectClassMethods(declaration, content, symbols);
 }
 
-function collectClassMethods(
-  declaration: ts.ClassDeclaration,
-  sourceFile: ts.SourceFile,
+function collectVariables(
+  declaration: t.VariableDeclaration,
+  statement: t.Statement,
+  content: string,
   symbols: SourceSymbol[],
+  explicitExportNames: Set<string>,
+  exported: boolean,
 ): void {
-  for (const member of declaration.members) {
-    if (ts.isConstructorDeclaration(member)) {
+  const declarationKind: SourceSymbolKind = declaration.kind === "const" ? "constant" : "variable";
+  for (const binding of declaration.declarations) {
+    const names = bindingNames(binding.id);
+    for (const name of names) {
+      const initializer = binding.init;
+      const kind: SourceSymbolKind = binding.id.type === "Identifier" && initializer &&
+        (initializer.type === "ArrowFunctionExpression" || initializer.type === "FunctionExpression")
+        ? "function" : declarationKind;
       symbols.push({
-        name: "constructor",
-        kind: "method",
-        line: lineOf(member, sourceFile),
-        exported: false,
-        signature: declarationSignature(member, sourceFile),
-        scope: "class",
-        description: declarationDescription(member, sourceFile),
-      });
-      continue;
-    }
-
-    if (
-      (ts.isMethodDeclaration(member) ||
-        ts.isGetAccessorDeclaration(member) ||
-        ts.isSetAccessorDeclaration(member)) &&
-      member.name
-    ) {
-      const name = propertyNameText(member.name);
-      if (!name) {
-        continue;
-      }
-
-      symbols.push({
-        name,
-        kind: "method",
-        line: lineOf(member, sourceFile),
-        exported: false,
-        signature: declarationSignature(member, sourceFile),
-        scope: "class",
-        description: declarationDescription(member, sourceFile),
+        name, kind, line: lineOf(binding), exported: exported || explicitExportNames.has(name),
+        signature: binding.id.type === "Identifier"
+          ? variableSignature(declaration, binding, content, exported)
+          : normalizeSignature(sourceText(statement, content)),
+        scope: "module",
+        description: declaration.declarations.length === 1 && names.length === 1
+          ? declarationDescription(statement) ?? declarationDescription(declaration)
+          : undefined,
       });
     }
   }
 }
 
-function symbolFromNamedDeclaration(
-  declaration:
-    | ts.FunctionDeclaration
-    | ts.ClassDeclaration
-    | ts.InterfaceDeclaration
-    | ts.TypeAliasDeclaration
-    | ts.EnumDeclaration,
-  name: string,
-  kind: SourceSymbolKind,
-  scope: SourceSymbolScope,
-  sourceFile: ts.SourceFile,
-  explicitExportNames: Set<string>,
-): SourceSymbol {
-  return {
-    name,
-    kind,
-    line: lineOf(declaration, sourceFile),
-    exported: hasExportModifier(declaration) || explicitExportNames.has(name),
-    signature: declarationSignature(declaration, sourceFile),
-    scope,
-    description: declarationDescription(declaration, sourceFile),
-  };
+function collectClassMethods(declaration: t.ClassDeclaration, content: string, symbols: SourceSymbol[]): void {
+  for (const member of declaration.body.body) {
+    if (member.type !== "ClassMethod" && member.type !== "TSDeclareMethod") continue;
+    if (member.computed) continue;
+    const name = propertyNameText(member.key);
+    if (!name) continue;
+    symbols.push({
+      name, kind: "method", line: lineOf(member), exported: false,
+      signature: declarationSignature(member, content), scope: "class",
+      description: declarationDescription(member),
+    });
+  }
 }
 
-function hasExportModifier(node: ts.Node): boolean {
-  if (!ts.canHaveModifiers(node)) {
-    return false;
+function declarationSignature(node: t.Node, content: string, start = node.start): string {
+  let end = node.end;
+  if ("body" in node && node.body && !Array.isArray(node.body) && "start" in node.body) {
+    end = node.body.start;
   }
-  return (
-    ts.getModifiers(node)?.some(
-      (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword,
-    ) ?? false
-  );
-}
-
-function declarationSignature(node: ts.Node, sourceFile: ts.SourceFile): string {
-  let text: string;
-
-  if (
-    (ts.isFunctionDeclaration(node) ||
-      ts.isMethodDeclaration(node) ||
-      ts.isConstructorDeclaration(node) ||
-      ts.isGetAccessorDeclaration(node) ||
-      ts.isSetAccessorDeclaration(node)) &&
-    node.body
-  ) {
-    text = sourceFile.text.slice(node.getStart(sourceFile), node.body.getStart(sourceFile));
-  } else {
-    text = node.getText(sourceFile);
-    if (
-      ts.isClassDeclaration(node) ||
-      ts.isInterfaceDeclaration(node) ||
-      ts.isEnumDeclaration(node)
-    ) {
-      const brace = text.indexOf("{");
-      if (brace >= 0) {
-        text = text.slice(0, brace);
-      }
-    }
-  }
-
-  return normalizeSignature(text);
+  return normalizeSignature(content.slice(start ?? 0, end ?? 0));
 }
 
 function variableSignature(
-  statement: ts.VariableStatement,
-  declaration: ts.VariableDeclaration,
-  sourceFile: ts.SourceFile,
+  declaration: t.VariableDeclaration,
+  binding: t.VariableDeclarator,
+  content: string,
+  exported: boolean,
 ): string {
-  const exportPrefix = hasExportModifier(statement) ? "export " : "";
-  const declarationKeyword =
-    statement.declarationList.flags & ts.NodeFlags.Const
-      ? "const"
-      : statement.declarationList.flags & ts.NodeFlags.Let
-        ? "let"
-        : "var";
-  const name = declaration.name.getText(sourceFile);
-  const typeText = declaration.type
-    ? `: ${declaration.type.getText(sourceFile)}`
-    : "";
-  const initializer = declaration.initializer;
-
-  if (initializer && ts.isArrowFunction(initializer)) {
-    let initializerText = initializer.getText(sourceFile);
-    if (ts.isBlock(initializer.body)) {
-      initializerText = sourceFile.text.slice(
-        initializer.getStart(sourceFile),
-        initializer.body.getStart(sourceFile),
-      );
-    }
-    return normalizeSignature(
-      `${exportPrefix}${declarationKeyword} ${name}${typeText} = ${initializerText}`,
-    );
+  const prefix = `${exported ? "export " : ""}${declaration.kind} ${sourceText(binding.id, content)}`;
+  const initializer = binding.init;
+  if (initializer?.type === "ArrowFunctionExpression" || initializer?.type === "FunctionExpression") {
+    const end = initializer.body.type === "BlockStatement" ? initializer.body.start : initializer.end;
+    return normalizeSignature(`${prefix} = ${content.slice(initializer.start ?? 0, end ?? 0)}`);
   }
-
-  if (initializer && ts.isFunctionExpression(initializer)) {
-    const bodyStart = initializer.body.getStart(sourceFile);
-    const initializerText = sourceFile.text.slice(
-      initializer.getStart(sourceFile),
-      bodyStart,
-    );
-    return normalizeSignature(
-      `${exportPrefix}${declarationKeyword} ${name}${typeText} = ${initializerText}`,
-    );
-  }
-
-  return normalizeSignature(
-    `${exportPrefix}${declarationKeyword} ${name}${typeText}`,
-  );
+  return normalizeSignature(prefix);
 }
 
-function bindingNames(name: ts.BindingName): string[] {
-  if (ts.isIdentifier(name)) {
-    return [name.text];
+function bindingNames(node: t.Node): string[] {
+  switch (node.type) {
+    case "Identifier": return [node.name];
+    case "AssignmentPattern": return bindingNames(node.left);
+    case "RestElement": return bindingNames(node.argument);
+    case "ObjectPattern": return node.properties.flatMap((property) =>
+      bindingNames(property.type === "RestElement" ? property.argument : property.value));
+    case "ArrayPattern": return node.elements.flatMap((element) => element ? bindingNames(element) : []);
+    default: return [];
   }
-
-  const names: string[] = [];
-  for (const element of name.elements) {
-    if (ts.isOmittedExpression(element)) {
-      continue;
-    }
-    names.push(...bindingNames(element.name));
-  }
-  return names;
 }
 
-function propertyNameText(name: ts.PropertyName): string | undefined {
-  if (
-    ts.isIdentifier(name) ||
-    ts.isStringLiteral(name) ||
-    ts.isNumericLiteral(name)
-  ) {
-    return name.text;
-  }
+function propertyNameText(node: t.Node): string | undefined {
+  if (node.type === "Identifier") return node.name;
+  if (node.type === "StringLiteral" || node.type === "NumericLiteral") return String(node.value);
   return undefined;
+}
+
+function namedText(node: t.Identifier | t.StringLiteral): string {
+  return node.type === "Identifier" ? node.name : node.value;
+}
+
+function sourceText(node: t.Node, content: string): string {
+  return content.slice(node.start ?? 0, node.end ?? 0);
+}
+
+function lineOf(node: t.Node): number {
+  return node.loc?.start.line ?? 1;
 }
 
 function normalizeSignature(value: string): string {
@@ -781,17 +455,11 @@ function normalizeSignature(value: string): string {
     .slice(0, 400);
 }
 
-function lineOf(node: ts.Node, sourceFile: ts.SourceFile): number {
-  return sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
-}
-
 function uniqueImports(imports: SourceImport[]): SourceImport[] {
   const seen = new Set<string>();
   return imports.filter((sourceImport) => {
     const key = `${sourceImport.source}:${sourceImport.line}`;
-    if (seen.has(key)) {
-      return false;
-    }
+    if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
@@ -801,9 +469,7 @@ function uniqueSymbols(symbols: SourceSymbol[]): SourceSymbol[] {
   const seen = new Set<string>();
   return symbols.filter((symbol) => {
     const key = `${symbol.name}:${symbol.kind}:${symbol.line}`;
-    if (seen.has(key)) {
-      return false;
-    }
+    if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });

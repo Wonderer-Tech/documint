@@ -5,7 +5,7 @@
 # DocuMint — Code Documentation Generator for VS Code
 
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
-![VS Code](https://img.shields.io/badge/VS%20Code-%3E%3D1.110.0-blue)
+![VS Code](https://img.shields.io/badge/VS%20Code-%3E%3D1.146.0-blue)
 ![Version](https://img.shields.io/badge/version-1.0.11-green)
 ![Marketplace installs](https://img.shields.io/badge/Marketplace%20installs-600%2B-brightgreen)
 
@@ -589,9 +589,9 @@ The `*Base.ts` modules are implementation details. Runtime AI code should import
 
 ### Prerequisites
 
-- Node.js 18+
+- Node.js 24.11+ (recommended), or the 22.x line at 22.18+
 - npm 9+
-- VS Code 1.110.0+
+- VS Code 1.146.0+
 
 ### Commands
 
@@ -603,6 +603,8 @@ npm run check
 ```
 
 `npm run check` runs TypeScript type checking plus the fast unit/regression suite. It does not launch a browser, run the Local self-audit, package a VSIX, or require Python/Playwright.
+
+TypeScript 7 checks the extension, and esbuild produces its portable CommonJS bundle. Source analysis uses the bundled Babel parser for JavaScript, TypeScript, JSX, and TSX; the installed extension does not need a TypeScript compiler executable. Dependency versions are recorded in `package-lock.json`; use `npm ci` to reproduce the verified toolchain.
 
 Use the heavier commands only when they are relevant:
 

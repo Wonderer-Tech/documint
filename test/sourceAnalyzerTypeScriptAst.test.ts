@@ -446,3 +446,159 @@ test("TypeScript signatures collapse multiline formatting without body delimiter
     "export const handler = (value: string, count: number): string =>",
   );
 });
+
+test("portable TSX analysis preserves source locations, export docs, and JSX boundaries", () => {
+  const analysis = analyzer.analyzeFile(file("src/View.tsx", "typescriptreact", [
+    'import type { Props } from "./props";',
+    '/** Displays the supplied heading. */',
+    'export default function View({ heading }: Props) {',
+    '  const localOnly = process.env.VIEW_MODE;',
+    '  return <main>TODO: ordinary JSX text<h1>{heading}</h1>{localOnly}</main>;',
+    '}',
+  ].join("\n")));
+  assert.deepEqual(analysis.imports, [{ source: "./props", line: 1, symbols: ["Props"] }]);
+  assert.deepEqual(analysis.symbols.map(({ name, kind, line, exported, signature }) =>
+    ({ name, kind, line, exported, signature })), [{
+    name: "View", kind: "function", line: 3, exported: true,
+    signature: "export default function View({ heading }: Props)",
+  }]);
+  assert.deepEqual(analysis.description, {
+    text: "Displays the supplied heading.", source: "declaration-comment", line: 2,
+  });
+  assert.deepEqual(analysis.todos, []);
+  assert.deepEqual(analysis.referencedEnvironmentVariables, ["VIEW_MODE"]);
+});
+
+test("portable TS parser retains ambient and generic declaration signatures", () => {
+  const analysis = analyzer.analyzeFile(file("src/contracts.d.mts", "typescript", [
+    '/** Creates a result. */',
+    'export declare function create<T extends { id: string }>(value: T): T;',
+    'export interface Shape<T extends { id: string }> { value: T; }',
+    'export enum Direction { Left, Right }',
+    'export abstract class Reader {',
+    '  /** Reads the source. */',
+    '  public abstract read(value: string): Promise<string>;',
+    '}',
+  ].join("\n")));
+  assert.equal(analysis.symbols.find((item) => item.name === "create")?.signature,
+    "export declare function create<T extends { id: string }>(value: T): T");
+  assert.equal(analysis.symbols.find((item) => item.name === "Shape")?.signature,
+    "export interface Shape<T extends { id: string }>");
+  assert.equal(analysis.symbols.find((item) => item.name === "Direction")?.signature,
+    "export enum Direction");
+  assert.deepEqual(analysis.symbols.find((item) => item.name === "read"), {
+    name: "read", kind: "method", line: 7, exported: false,
+    signature: "public abstract read(value: string): Promise<string>", scope: "class",
+    description: { text: "Reads the source.", source: "declaration-comment", line: 6 },
+  });
+});
+
+test("portable parser recognizes import attributes and only static dynamic sources", () => {
+  const analysis = analyzer.analyzeFile(file("src/load.mts", "typescript", [
+    'import data from "./data.json" with { type: "json" };',
+    'import legacy = require("./legacy");',
+    'const lazy = () => import(`./lazy`);',
+    'const dependency = require(`./dependency`);',
+    'const computed = () => import(`./${name}`);',
+    'const dynamic = require(source);',
+    'const fake = "require(\'not-real\')";',
+    '// import("./comment-only")',
+  ].join("\n")));
+  assert.deepEqual(analysis.imports, [
+    { source: "./data.json", line: 1, symbols: ["data"] },
+    { source: "./legacy", line: 2, symbols: ["legacy"] },
+    { source: "./lazy", line: 3, symbols: [] },
+    { source: "./dependency", line: 4, symbols: [] },
+  ]);
+});
+
+test("portable parser reads real template expressions but ignores comment-like literal content", () => {
+  const analysis = analyzer.analyzeFile(file("src/comments.ts", "typescript", [
+    'const text = `// TODO: not a comment process.env.FAKE ${process.env.REAL}`;',
+    'const pattern = /TODO: no-comment/;',
+    'const named = process.env[`API_TOKEN`];',
+    'const optional = process?.env?.OPTIONAL;',
+    'const computed = process.env[`PREFIX_${key}`];',
+    '// FIXME: a real line comment',
+    '/*',
+    ' * TODO: a real block comment',
+    ' */',
+  ].join("\n")));
+  assert.deepEqual(analysis.referencedEnvironmentVariables, ["API_TOKEN", "OPTIONAL", "REAL"]);
+  assert.deepEqual(analysis.todos, [
+    { line: 6, text: "FIXME: a real line comment" },
+    { line: 8, text: "TODO: a real block comment" },
+  ]);
+});
+
+test("an incomplete multiline declaration preserves verified prefix facts without promoting its locals", () => {
+  const project = analyzer.analyzeProject([
+    file("src/incomplete.ts", "typescript", [
+      'import { ready } from "./ready";',
+      '/** A complete public constant. */',
+      'export const COMPLETE = ready;',
+      'export function unfinished(',
+      '  value: string,',
+      ') {',
+      '  const localOnly = "do not promote";',
+      '  return value +',
+    ].join("\n")),
+    file("src/ready.ts", "typescript", 'export const ready = true;'),
+  ]);
+  const incomplete = project.files[0];
+  assert.deepEqual(incomplete.imports, [{
+    source: "./ready", line: 1, symbols: ["ready"], resolvedPath: "src/ready.ts",
+  }]);
+  assert.deepEqual(incomplete.symbols.map((item) => item.name), ["COMPLETE"]);
+  assert.equal(incomplete.symbols[0].line, 3);
+  assert.equal(incomplete.symbols[0].description?.text, "A complete public constant.");
+  assert.equal(project.files[1].symbols[0].name, "ready");
+});
+
+test("an unrecoverable first statement cannot invent imports, exports, or comment facts", () => {
+  const analysis = analyzer.analyzeFile(file("src/broken.ts", "typescript", [
+    'const broken = `',
+    'export const fake = process.env.NOT_A_REFERENCE;',
+    'import("./not-an-import");',
+    '// TODO: still inside the unterminated template',
+  ].join("\n")));
+  assert.deepEqual(analysis.imports, []);
+  assert.deepEqual(analysis.symbols, []);
+  assert.deepEqual(analysis.todos, []);
+  assert.deepEqual(analysis.referencedEnvironmentVariables, []);
+});
+
+test("portable parser supports standard export decorators and legacy parameter decorators", () => {
+  const standard = analyzer.analyzeFile(file("src/standard.ts", "typescript",
+    'export @decorate class Service { run() {} }'));
+  assert.deepEqual(standard.symbols.map((item) => [item.name, item.kind, item.exported]), [
+    ["Service", "class", true], ["run", "method", false],
+  ]);
+  assert.equal(standard.symbols[0].signature, "export @decorate class Service");
+  const legacy = analyzer.analyzeFile(file("src/legacy.ts", "typescript",
+    '@decorate export class Legacy { constructor(@inject value: string) {} }'));
+  assert.deepEqual(legacy.symbols.map((item) => [item.name, item.kind, item.exported]), [
+    ["Legacy", "class", true], ["constructor", "method", false],
+  ]);
+  assert.equal(legacy.symbols[1].signature, "constructor(@inject value: string)");
+});
+
+test("portable parser keeps TypeScript deferred imports as dependency evidence", () => {
+  const analysis = analyzer.analyzeFile(file("src/deferred.mts", "typescript", [
+    'import defer * as heavy from "./heavy.js";',
+    'export function load() { return heavy.run(); }',
+  ].join("\n")));
+  assert.deepEqual(analysis.imports, [{ source: "./heavy.js", line: 1, symbols: ["heavy"] }]);
+  assert.equal(analysis.symbols[0].name, "load");
+});
+
+test("direct Unicode environment identifiers remain source facts", () => {
+  const analysis = analyzer.analyzeFile(file("src/unicode-env.ts", "typescript", [
+    'const first = process.env.ENV_é;',
+    'const second = process.env.变量;',
+    'const third = import.meta.env.VITE_é;',
+    'const invalidKey = process.env["not-a-variable"];',
+  ].join("\n")));
+  assert.deepEqual(analysis.referencedEnvironmentVariables,
+    ["ENV_é", "变量", "VITE_é"].sort((a, b) => a.localeCompare(b)));
+});

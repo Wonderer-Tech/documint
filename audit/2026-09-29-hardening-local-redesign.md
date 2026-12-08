@@ -23,6 +23,10 @@ The user authorized a professional Local + AI Mind Map on a separate branch, `fe
 - [x] Integrate offline interactive renderer, settings, cache, and Markdown outline.
 - [x] Complete regression/browser validation and independent review: 466 tests, self-audit, and all three Chromium suites pass. Review fixes cover configuration drift, exact AI file-heading navigation, oversized cache reads, and complete large-map Fit.
 
+### Authorized TypeScript 7 migration — 2026-12-08
+
+The user requires current stable npm dependencies, TypeScript 7, compatibility fixes, and a push to the existing feature branch. TypeScript 7 no longer exposes the synchronous JavaScript Compiler API used by the analyzer. The AST implementation in Phase 1 therefore moves to the current Babel parser while retaining the source-grounding and scope requirements below; TypeScript 7 remains the build/typecheck compiler. See [TypeScript 7 migration](./2026-12-08-typescript-7.md) for decisions and fresh verification. Generation Mode and the generated-document Mind Map workflow are outside this migration's behavior changes. Workflow Node versions may be aligned with the new tools; triggers and release policy remain unchanged.
+
 - ✅ Retired obsolete source-repair workflows/scripts and the old VSIX self-commit workflow.
 - ✅ Current tree sanity check confirms obsolete repair/VSIX workflow artifacts and committed VSIX binaries are absent.
 - ✅ Added a tag-only GitHub Release workflow for future VSIX assets; current source tree no longer carries committed VSIX binaries.
