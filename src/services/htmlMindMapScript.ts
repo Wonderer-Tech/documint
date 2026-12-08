@@ -818,6 +818,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       if (svg.hasPointerCapture(event.pointerId)) svg.releasePointerCapture(event.pointerId);
       if (pointers.size === 1) { var remaining = Array.from(pointers.entries())[0]; pointer = { id: remaining[0], x: remaining[1].x, y: remaining[1].y, panX: panX, panY: panY }; }
       setTimeout(function () { suppressClick = false; }, 0);
+      if (!pointers.size && (stage.clientWidth !== viewportWidth || stage.clientHeight !== viewportHeight)) resizeMap();
     }
     svg.addEventListener('pointerup', releasePointer); svg.addEventListener('pointercancel', releasePointer);
     host.addEventListener('keydown', function (event) {
@@ -848,8 +849,18 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       if (event.key !== 'Tab' && !((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k')) event.stopPropagation();
     });
     var resizeFrame;
-    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(function () { cancelAnimationFrame(resizeFrame); resizeFrame = requestAnimationFrame(function () { fit(true); }); }).observe(stage);
-    else window.addEventListener('resize', function () { fit(true); });
+    function resizeMap() {
+      cancelAnimationFrame(resizeFrame);
+      resizeFrame = requestAnimationFrame(function () {
+        var oldWidth = viewportWidth, oldHeight = viewportHeight;
+        var width = Math.max(1, stage.clientWidth), height = Math.max(1, stage.clientHeight);
+        if (width === oldWidth && height === oldHeight) return;
+        if (pointers.size) return;
+        fit(true);
+      });
+    }
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resizeMap).observe(stage);
+    else window.addEventListener('resize', resizeMap);
     selectMode(mode); host.classList.add('dm-mm-ready'); host.setAttribute('data-mm-ready', 'true'); document.body.classList.add('dm-has-mindmap');
   } catch (error) {
     if (status) status.textContent = 'Interactive map is unavailable. Source links remain available below.';

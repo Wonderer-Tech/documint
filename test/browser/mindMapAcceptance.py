@@ -190,13 +190,33 @@ with sync_playwright() as playwright:
             assert host.locator("#dm-mm-zoom-value").inner_text() != before
             host.locator('[data-mm-action="zoom-out"]').click()
             canvas = host.locator(".dm-mm-canvas")
-            box = canvas.bounding_box()
-            transform = host.locator(".dm-mm-world").get_attribute("transform")
-            page.mouse.move(box["x"] + 35, box["y"] + 40)
+            # Raw mouse coordinates do not auto-scroll, unlike locator.click().
+            # Bring the actual canvas into view and verify its hit target first.
+            canvas.scroll_into_view_if_needed()
+            page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            start = canvas.evaluate("""svg => {
+                const r = svg.getBoundingClientRect();
+                for (const dy of [40, 80, 120]) {
+                    const x = r.left + 35, y = r.top + dy;
+                    const hit = document.elementFromPoint(x, y);
+                    if (hit && svg.contains(hit) && x + 60 < Math.min(r.right, innerWidth) &&
+                        y + 35 < Math.min(r.bottom, innerHeight)) return {x, y};
+                }
+                return null;
+            }""")
+            assert start, (name, "No visible unobstructed canvas drag target")
+            world = host.locator(".dm-mm-world")
+            transform = world.get_attribute("transform")
+            page.mouse.move(start["x"], start["y"])
             page.mouse.down()
-            page.mouse.move(box["x"] + 95, box["y"] + 75, steps=6)
-            page.mouse.up()
-            assert host.locator(".dm-mm-world").get_attribute("transform") != transform
+            try:
+                page.mouse.move(start["x"] + 60, start["y"] + 35, steps=6)
+                expect(canvas).to_have_class(re.compile(r"dm-mm-dragging"))
+                assert world.get_attribute("transform") != transform, (name, "Drag did not pan")
+            finally:
+                page.mouse.up()
+            expect(canvas).not_to_have_class(re.compile(r"dm-mm-dragging"))
+            assert world.get_attribute("transform") != transform, (name, "Pan was reset after release")
             host.locator('[data-mm-action="fit"]').click()
 
             # Fullscreen is modal, traps focus, exits with Escape, and restores the control.
