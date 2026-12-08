@@ -14,6 +14,39 @@ export const MIND_MAP_LIMITS = {
   responseCharacters: 250_000,
 } as const;
 
+
+/** Human-readable labels are derived from observed paths, not guessed product titles. */
+export function mindMapFileDisplayName(path: string): string {
+  const parts = path.split("/");
+  const filename = parts.pop() || path;
+  const stem = filename.replace(/\.(?:[cm]?[jt]sx?|vue|svelte|mdx?)$/i, "");
+  if (stem === filename) return filename;
+  const appIndex = parts.lastIndexOf("app");
+  const pagesIndex = parts.lastIndexOf("pages");
+  const isRouteFile = /^(?:page|index|\+page)$/i.test(stem);
+  const humanize = (segment: string) => segment
+    .replace(/^\[\[?|\]\]?$/g, "")
+    .replace(/^\.\.\./, "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[-_]+/g, " ")
+    .replace(/\b\p{L}/gu, (letter) => letter.toLocaleUpperCase("en-US"));
+  const routeParts = (segments: string[]) => segments
+    .filter((part) => !/^\(.*\)$/.test(part) && !part.startsWith("@"))
+    .map(humanize).filter(Boolean);
+  if (appIndex >= 0 && isRouteFile && /^(?:page|\+page)$/i.test(stem)) {
+    return routeParts(parts.slice(appIndex + 1)).join(" / ") || "Home";
+  }
+  if (pagesIndex >= 0 && !parts.slice(pagesIndex + 1).includes("api") && !stem.startsWith("_")) {
+    const segments = parts.slice(pagesIndex + 1);
+    if (!isRouteFile) segments.push(stem);
+    return routeParts(segments).join(" / ") || "Home";
+  }
+  if (isRouteFile && /^(?:page|\+page)$/i.test(stem)) {
+    return routeParts(parts.slice(-1)).join(" / ") || "Page";
+  }
+  return filename;
+}
+
 export interface MindMapSource {
   path: string;
   symbol?: string;
@@ -25,6 +58,8 @@ export interface MindMapNode {
   label: string;
   description?: string;
   kind: "project" | "group" | "module" | "file" | "concept";
+  /** Full source module size, including files outside the bounded canvas. */
+  fileCount?: number;
   provenance: "source" | "ai";
   sources: MindMapSource[];
   children: MindMapNode[];
@@ -39,6 +74,7 @@ export interface MindMapTree {
 
 export interface MindMapFile {
   path: string;
+  displayName?: string;
   language: string;
   lineCount: number;
   entryPoint: boolean;
@@ -118,6 +154,7 @@ export function buildLocalMindMap(model: LocalDocumentationModel): MindMapData {
         MIND_MAP_LIMITS.descriptionCharacters,
       ),
       kind: "module",
+      fileCount: group.members.length,
       provenance: "source",
       sources: [],
       children: [],
@@ -125,7 +162,7 @@ export function buildLocalMindMap(model: LocalDocumentationModel): MindMapData {
     for (const file of group.selected) {
       module.children.push({
         id: `local-${nextId++}`,
-        label: clipText(file.path.split("/").pop() || file.path, MIND_MAP_LIMITS.labelCharacters),
+        label: clipText(mindMapFileDisplayName(file.path), MIND_MAP_LIMITS.labelCharacters),
         ...(file.description?.text
           ? { description: clipText(file.description.text, MIND_MAP_LIMITS.descriptionCharacters) }
           : {}),
@@ -146,6 +183,7 @@ export function buildLocalMindMap(model: LocalDocumentationModel): MindMapData {
     local: { root, nodeCount: nextId, mappedFileCount, omittedFileCount },
     files: files.map((file) => ({
       path: file.path,
+      displayName: clipText(mindMapFileDisplayName(file.path), MIND_MAP_LIMITS.labelCharacters),
       language: file.language,
       lineCount: file.lineCount,
       entryPoint: file.entryPoint,

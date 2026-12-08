@@ -59,6 +59,17 @@ with sync_playwright() as playwright:
                 print("PASS: hostile mind-map strings remain inert")
                 continue
 
+            # Adaptive radial is the default. Switching layouts retains source identity.
+            expect(host.locator('[data-mm-layout="radial"]')).to_have_attribute("aria-pressed", "true")
+            host.locator('[data-mm-layout="tree"]').click()
+            expect(host.locator('[data-mm-layout="tree"]')).to_have_attribute("aria-pressed", "true")
+            assert nodes.count() == initial
+            host.locator('[data-mm-layout="radial"]').click()
+            expect(host.locator('[data-mm-layout="radial"]')).to_have_attribute("aria-pressed", "true")
+            host.locator('[data-mm-action="dependencies"]').click()
+            expect(host.locator('#dm-mm-legend')).to_be_visible()
+            host.locator('[data-mm-action="dependencies"]').click()
+            expect(host.locator('#dm-mm-legend')).to_be_hidden()
             if name == "fallback":
                 assert "unavailable" in host.locator(".dm-mm-notice").inner_text()
                 assert host.locator('[data-mm-view="ai"]').count() == 0

@@ -265,3 +265,16 @@ test("prompt sampling preserves small modules alongside one disproportionately l
   assert.equal(payload.suppliedFiles + payload.omittedFiles, 10_040);
   assert.ok(prompt.systemPrompt.length + prompt.userPrompt.length <= 48_000);
 });
+
+test("generic web page files show meaningful route labels without replacing source paths", () => {
+  const model = fixture([
+    { path: "src/app/page.jsx", language: "javascriptreact", content: "export default function Home() { return null; }" },
+    { path: "src/app/(shop)/products/[id]/page.tsx", language: "typescriptreact", content: "export default function Product() { return null; }" },
+    { path: "pages/about-us.jsx", language: "javascriptreact", content: "export default function About() { return null; }" },
+  ]);
+  const map = buildLocalMindMap(model);
+  const leaves = allNodes(map.local.root).filter(node => node.kind === "file");
+  assert.equal(leaves.find(node => node.sources[0].path === "src/app/page.jsx")?.label, "Home");
+  assert.equal(leaves.find(node => node.sources[0].path === "src/app/(shop)/products/[id]/page.tsx")?.label, "Products / Id");
+  assert.equal(leaves.find(node => node.sources[0].path === "pages/about-us.jsx")?.label, "About Us");
+});

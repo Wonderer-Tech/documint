@@ -85,6 +85,28 @@ export const HTML_MIND_MAP_STYLES = String.raw`
   .dm-mm-fullscreen .dm-mm-canvas-wrap, .dm-mm-fullscreen .dm-mm-inspector { height: 100%; min-height: 0; }
   .dm-mm-fullscreen .dm-mm-heading { padding-top: 16px; padding-bottom: 7px; }
   .dm-mm-fullscreen .dm-mm-provenance { padding-bottom: 10px; }
+
+  .dm-mm-navigation { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 16px; border-bottom:1px solid var(--mm-line); color:var(--mm-muted); font-size:11px; }
+  .dm-mm-navigation .dm-mm-actions { flex:1 1 260px; }
+  #dm-mm-breadcrumb { overflow-wrap:anywhere; min-width:0; font-weight:600; }
+  #dm-mm-detail-level { padding:4px 8px; border-radius:7px; background:var(--mm-soft); font-size:10px; }
+  .dm-mm-layouts button[aria-pressed="true"] { color:var(--mm-accent); border-color:var(--mm-accent); background:color-mix(in srgb,var(--mm-accent) 8%,var(--mm-paper)); }
+  .dm-mm-legend { display:flex; flex-wrap:wrap; gap:10px; padding:8px 16px; border-bottom:1px solid var(--mm-line); color:var(--mm-muted); font-size:10px; }
+  .dm-mm-legend[hidden] { display:none; }
+  .dm-mm-legend span::before { content:''; display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:4px; background:var(--key-color); }
+  [data-mm-key="selected"] { --key-color:#389e82; }
+  [data-mm-key="uses"] { --key-color:#4589d3; }
+  [data-mm-key="used-by"] { --key-color:#c58639; }
+  [data-mm-key="indirect"] { --key-color:#9570c9; }
+  [data-mm-key="cycle"] { --key-color:#dc6262; }
+  [data-mm-key="both"] { --key-color:#a46bb0; }
+  .dm-mm-node[data-mm-relation]:not([data-mm-relation="context"]):not([data-mm-relation="unrelated"]) .dm-mm-node-body { stroke:var(--mm-relation); stroke-width:3; }
+  .dm-mm-node[data-mm-relation="unrelated"] { opacity:.22; }
+  .dm-mm-node[data-mm-relation="context"] { opacity:.72; }
+  .dm-mm-node[data-mm-relation="selected"] .dm-mm-node-body { fill:color-mix(in srgb,#389e82 12%,var(--mm-paper)); }
+  .dm-mm-relation-edge { fill:none; stroke-width:2.2; stroke-dasharray:6 4; opacity:.8; pointer-events:none; }
+  .dm-mm-file-title { display:block; color:var(--mm-ink); font-size:12px; overflow-wrap:anywhere; }
+
   @media (max-width: 1150px) {
     .dm-mm-workspace { grid-template-columns: minmax(0, 1fr) 245px; }
     .dm-mm-inspector { padding: 17px 14px; }

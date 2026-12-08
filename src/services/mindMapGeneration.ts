@@ -14,7 +14,7 @@ import { normalizeMindMapMode, type MindMapMode } from "./mindMapPolicy";
 export const MIND_MAP_CACHE_FILE = ".documint-mind-map-cache.json";
 export const MIND_MAP_CACHE_VERSION = "mind-map-cache-v1";
 export const MAX_MIND_MAP_CACHE_BYTES = 2 * 1024 * 1024;
-const PROMPT_VERSION = "mind-map-prompt-v1";
+const PROMPT_VERSION = "mind-map-prompt-v2";
 const MAX_PROMPT_CHARACTERS = 48_000;
 const RESPONSE_RESERVE_TOKENS = 2_048;
 const REQUEST_RESERVE_TOKENS = 500;

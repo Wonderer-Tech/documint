@@ -45,14 +45,17 @@ export function renderMindMapFragments(
   ${data.notice ? `<p class="dm-mm-notice">${escapeHtml(data.notice)}</p>` : ""}
   <div class="dm-mm-toolbar" aria-label="Mind map controls">
     <div class="dm-mm-search-wrap"><label class="dm-mm-sr" for="dm-mm-search">Search map nodes, source files and symbols</label><input id="dm-mm-search" type="search" placeholder="Find an idea, file or symbol…" autocomplete="off" spellcheck="false"><span class="dm-mm-search-count" id="dm-mm-search-count" aria-live="polite"></span><button type="button" data-mm-action="previous" aria-label="Previous search result" disabled>↑</button><button type="button" data-mm-action="next" aria-label="Next search result" disabled>↓</button></div>
-    <div class="dm-mm-actions" role="group" aria-label="Map layout"><button type="button" data-mm-action="expand">Expand all</button><button type="button" data-mm-action="collapse">Overview</button><button type="button" data-mm-action="fullscreen" aria-pressed="false">Fullscreen</button></div>
+    <div class="dm-mm-actions dm-mm-layouts" role="group" aria-label="Map layout"><button type="button" data-mm-layout="radial" aria-pressed="true">Radial</button><button type="button" data-mm-layout="tree" aria-pressed="false">Tree</button><button type="button" data-mm-action="dependencies" aria-pressed="false">Dependencies</button><button type="button" data-mm-action="focus">Focus</button></div>
+    <div class="dm-mm-actions" role="group" aria-label="Branch controls"><button type="button" data-mm-action="expand">Expand all</button><button type="button" data-mm-action="collapse">Overview</button><button type="button" data-mm-action="fullscreen" aria-pressed="false">Fullscreen</button></div>
     <div class="dm-mm-actions" role="group" aria-label="Download current map view"><button type="button" data-mm-action="svg" title="Download the visible branches as a vector image">SVG</button><button type="button" data-mm-action="png" title="Download the visible branches as an image">PNG</button></div>
   </div>
+  <div class="dm-mm-navigation"><div class="dm-mm-actions"><button type="button" data-mm-action="back" disabled aria-label="Previous focus">← Back</button><button type="button" data-mm-action="home" disabled>Project</button><span id="dm-mm-breadcrumb" aria-live="polite"></span></div><span id="dm-mm-detail-level">Overview</span></div>
+  <div class="dm-mm-legend" id="dm-mm-legend" hidden><span data-mm-key="selected">Selected</span><span data-mm-key="uses">Uses</span><span data-mm-key="used-by">Used by</span><span data-mm-key="indirect">Indirect</span><span data-mm-key="cycle">Cycle</span><span data-mm-key="both">Both directions</span></div>
   <div class="dm-mm-workspace">
     <div class="dm-mm-canvas-wrap">
       <svg class="dm-mm-canvas" role="tree" aria-label="Project mind map" aria-describedby="dm-mm-help" xmlns="http://www.w3.org/2000/svg"><g class="dm-mm-world"></g></svg>
       <div class="dm-mm-zoom" role="group" aria-label="Mind map zoom"><button type="button" data-mm-action="zoom-out" aria-label="Zoom out">−</button><span id="dm-mm-zoom-value">100%</span><button type="button" data-mm-action="zoom-in" aria-label="Zoom in">+</button><button type="button" data-mm-action="fit">Fit</button></div>
-      <p class="dm-mm-canvas-hint" id="dm-mm-help">Drag to pan · Ctrl/⌘ + scroll to zoom · Arrow keys to explore</p>
+      <p class="dm-mm-canvas-hint" id="dm-mm-help">Drag to pan · Ctrl/⌘ + scroll to reveal detail · Double-click to focus</p>
     </div>
     <aside class="dm-mm-inspector" aria-label="Selected mind map node"><div id="dm-mm-details"></div></aside>
   </div>
