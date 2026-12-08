@@ -5,9 +5,10 @@ import { HTML_MIND_MAP_RADIAL_SCRIPT } from "../src/services/htmlMindMapRadial";
 type Node = { id: string; children: Node[]; fileCount?: number };
 type Point = { x: number; y: number; radius?: number; angle: number };
 type File = { uses: string[]; usedBy: string[] };
-const runtime = new Function(HTML_MIND_MAP_RADIAL_SCRIPT + "\nreturn { mindMapRadialPositions, mindMapDependencyRoles };")() as {
+const runtime = new Function(HTML_MIND_MAP_RADIAL_SCRIPT + "\nreturn { mindMapRadialPositions, mindMapDependencyRoles, mindMapOverviewGeometry };")() as {
   mindMapRadialPositions: (root: Node, width: number, height: number, palette: string[]) => Map<string, Point>;
   mindMapDependencyRoles: (files: Map<string, File>, paths: string[]) => Map<string, string>;
+  mindMapOverviewGeometry: (bounds: { x: number; y: number; width: number; height: number }, width: number, height: number, camera: {panX: number; panY: number; scale: number; width: number; height: number}) => {scale: number; x: number; y: number; viewport: {x: number; y: number; width: number; height: number}};
 };
 const make = (id: string, children: Node[] = [], fileCount?: number): Node => ({ id, children, fileCount });
 const layout = (root: Node) => runtime.mindMapRadialPositions(root, 216, 70, ["red", "blue"]);
@@ -47,4 +48,18 @@ test("dependency roles distinguish direct, indirect, cyclic and unrelated eviden
   assert.equal(roles.get("c"), "cycle"); assert.equal(roles.get("d"), "uses");
   assert.equal(roles.get("e"), "used-by"); assert.equal(roles.get("f"), "indirect");
   assert.equal(roles.has("g"), false);
+});
+
+test("overview geometry projects and clips the camera without changing scene bounds", () => {
+  const bounds = {x: -1000, y: -500, width: 2000, height: 1000};
+  const snapshot = {...bounds};
+  const all = runtime.mindMapOverviewGeometry(bounds, 160, 100, {panX: 500, panY: 250, scale: .5, width: 1000, height: 500});
+  assert.ok(Math.abs(all.scale - .074) < 1e-10);
+  assert.ok(Math.abs(all.viewport.width - 148) < 1e-9);
+  const partial = runtime.mindMapOverviewGeometry(bounds, 160, 100, {panX: 0, panY: 0, scale: 1, width: 500, height: 250});
+  assert.ok(partial.viewport.width > 0 && partial.viewport.width < all.viewport.width);
+  const outside = runtime.mindMapOverviewGeometry(bounds, 160, 100, {panX: 100000, panY: 100000, scale: 1, width: 500, height: 250});
+  assert.equal(outside.viewport.width, 0);
+  assert.equal(outside.viewport.height, 0);
+  assert.deepEqual(bounds, snapshot);
 });

@@ -66,7 +66,7 @@ test("generator per-entry cache binds directly to the canonical prompt schema", 
 });
 
 test("release cache epoch stays on v11 until generation semantics change again", () => {
-  assert.equal(GENERATION_CACHE_POLICY_VERSION, "generation-cache-policy-v13");
+  assert.equal(GENERATION_CACHE_POLICY_VERSION, "generation-cache-policy-v14");
 });
 
 test("non-custom providers ignore custom endpoint in cache identity", () => {

@@ -112,3 +112,12 @@ test("radial viewer exposes the polished layout controls and accessible dependen
   assert.match(rendered.styles, /data-mm-kind="project"/);
   assert.match(rendered.script, /stroke-dasharray/);
 });
+
+test("mind map includes explicit depth and keyboard-accessible recenter controls", () => {
+  const rendered = renderMindMapFragments(fixture());
+  assert.match(rendered.markup, /id="dm-mm-depth" aria-label="Mind map detail level"/);
+  assert.match(rendered.markup, /id="dm-mm-overview-camera"/);
+  assert.match(rendered.markup, /data-mm-action="recenter"/);
+  assert.match(rendered.script, /function focusSource/);
+  assert.match(rendered.script, /unique\.slice\(cursor, next\)/);
+});

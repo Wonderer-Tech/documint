@@ -59,6 +59,23 @@ function mindMapRadialPositions(root, width, height, palette) {
   return points;
 }
 
+
+/** Project a scene and its current viewport into a bounded overview. */
+function mindMapOverviewGeometry(bounds, width, height, camera) {
+  var pad = 6;
+  var scale = Math.min((width - pad * 2) / Math.max(1, bounds.width), (height - pad * 2) / Math.max(1, bounds.height));
+  var x = (width - bounds.width * scale) / 2 - bounds.x * scale;
+  var y = (height - bounds.height * scale) / 2 - bounds.y * scale;
+  var x0 = bounds.x * scale + x, x1 = (bounds.x + bounds.width) * scale + x;
+  var y0 = bounds.y * scale + y, y1 = (bounds.y + bounds.height) * scale + y;
+  var clamp = function (value, lo, hi) { return Math.max(lo, Math.min(hi, value)); };
+  var left = clamp((-camera.panX / camera.scale) * scale + x, x0, x1);
+  var top = clamp((-camera.panY / camera.scale) * scale + y, y0, y1);
+  var right = clamp(((camera.width - camera.panX) / camera.scale) * scale + x, x0, x1);
+  var bottom = clamp(((camera.height - camera.panY) / camera.scale) * scale + y, y0, y1);
+  return { scale: scale, x: x, y: y, viewport: { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) } };
+}
+
 function mindMapDependencyRoles(files, selectedPaths) {
   var selected = new Set(selectedPaths.filter(function (path) { return files.has(path); }));
   var directUses = new Set(), directUsers = new Set(), result = new Map();

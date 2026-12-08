@@ -70,6 +70,12 @@ with sync_playwright() as playwright:
             expect(host.locator('#dm-mm-legend')).to_be_visible()
             host.locator('[data-mm-action="dependencies"]').click()
             expect(host.locator('#dm-mm-legend')).to_be_hidden()
+            expect(host.locator('#dm-mm-overview')).to_be_visible()
+            assert host.locator('#dm-mm-overview-nodes circle').count() == nodes.count()
+            host.locator('#dm-mm-depth').select_option('5')
+            expect(host.locator('#dm-mm-depth')).to_have_value('5')
+            host.locator('#dm-mm-depth').select_option('1')
+            expect(host.locator('#dm-mm-depth')).to_have_value('1')
             if name == "fallback":
                 assert "unavailable" in host.locator(".dm-mm-notice").inner_text()
                 assert host.locator('[data-mm-view="ai"]').count() == 0
@@ -118,6 +124,11 @@ with sync_playwright() as playwright:
                 host.locator("#dm-mm-search").fill(omitted)
                 expect(host.locator("#dm-mm-file-card .dm-mm-file-path")).to_have_text(omitted)
                 expect(host.locator("#dm-mm-details")).to_contain_text("outside the current map view")
+                host.locator('#dm-mm-file-card button', has_text='Focus file in map').click()
+                expect(host.locator('#dm-mm-file-card .dm-mm-file-path')).to_have_text(omitted)
+                expect(host.locator('.dm-mm-root')).to_have_attribute("transform", "translate(0 0)")
+                host.locator('[data-mm-action="back"]').click()
+                expect(host.locator('[data-mm-action="back"]')).to_be_disabled()
                 assert not errors
                 assert not external_requests
                 results.append({"fixture": name, "result": "PASS", "checks": ["bounded 700-file map", "omitted-file search", "keyboard", "branch controls", "no requests/errors"]})
