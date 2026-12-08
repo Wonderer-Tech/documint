@@ -45,7 +45,7 @@ export function renderLocalProjectDocumentationFromModel(
     `# ${escapeHeading(model.projectName)} — ${options.provenance === "hybrid" ? "Documentation" : "Local Documentation"}`,
     "",
     options.provenance === "hybrid"
-      ? "> Project overview and structural facts are generated from source analysis. Local AI adds separately labeled semantic analysis to executable or uncertain files."
+      ? "> Project overview and structural facts are generated from source analysis. AI adds separately labeled semantic analysis to executable or uncertain files."
       : "> Generated entirely from static source analysis. No AI inference, model, API key, or external provider is used.",
   ];
 

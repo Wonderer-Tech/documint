@@ -3,15 +3,11 @@ import type {
   LocalDocumentationModel,
 } from "./localDocumentationModel";
 
-/** Limits apply before rendering or accepting any provider-authored tree. */
+/** Limits apply before rendering the source map. */
 export const MIND_MAP_LIMITS = {
   localNodes: 600,
-  aiNodes: 120,
-  aiDepth: 6,
-  sourcesPerNode: 24,
   labelCharacters: 120,
   descriptionCharacters: 1000,
-  responseCharacters: 250_000,
 } as const;
 
 
@@ -60,10 +56,10 @@ export interface MindMapNode {
   id: string;
   label: string;
   description?: string;
-  kind: "project" | "group" | "module" | "file" | "concept";
+  kind: "project" | "group" | "module" | "file";
   /** Full source module size, including files outside the bounded canvas. */
   fileCount?: number;
-  provenance: "source" | "ai";
+  provenance: "source";
   sources: MindMapSource[];
   children: MindMapNode[];
 }
@@ -91,7 +87,6 @@ export interface MindMapData {
   version: 1;
   projectName: string;
   local: MindMapTree;
-  ai?: MindMapTree;
   files: MindMapFile[];
   notice?: string;
 }
@@ -223,162 +218,6 @@ export function buildLocalMindMap(model: LocalDocumentationModel): MindMapData {
       ? { notice: `The source canvas shows ${mappedFileCount} of ${files.length} files. Search and file details retain the complete source index.` }
       : {}),
   };
-}
-
-/**
- * Accepts the provider wire shape {root: {label, description?, sources, children}}
- * or a previously validated tree. IDs, kinds, provenance and counts are always
- * recomputed; a cache can never promote an AI interpretation to a source fact.
- * Reference validation proves references exist, not that AI prose is correct.
- */
-export function validateAiMindMap(raw: unknown, model: LocalDocumentationModel): MindMapTree {
-  const envelope = record(raw, "mind map");
-  assertKeys(envelope, ["root", "nodeCount", "mappedFileCount", "omittedFileCount"], "mind map");
-  const files = new Map(model.files.map((file) => [file.path, file]));
-  const visited = new WeakSet<object>();
-  const mappedFiles = new Set<string>();
-  let nodeCount = 0;
-
-  function visit(value: unknown, depth: number): MindMapNode {
-    if (depth > MIND_MAP_LIMITS.aiDepth) {
-      throw new Error(`Mind map exceeds ${MIND_MAP_LIMITS.aiDepth} levels.`);
-    }
-    const node = record(value, "node");
-    if (visited.has(node)) throw new Error("Mind map contains a cycle or shared node.");
-    visited.add(node);
-    if (++nodeCount > MIND_MAP_LIMITS.aiNodes) {
-      throw new Error(`Mind map exceeds ${MIND_MAP_LIMITS.aiNodes} nodes.`);
-    }
-    assertKeys(node, ["label", "description", "sources", "children", "id", "kind", "provenance"], "node");
-    const id = `ai-${nodeCount - 1}`;
-    let label = boundedText(node.label, "label", MIND_MAP_LIMITS.labelCharacters);
-    const description = node.description === undefined
-      ? undefined
-      : boundedText(node.description, "description", MIND_MAP_LIMITS.descriptionCharacters);
-    if (!Array.isArray(node.sources) || node.sources.length > MIND_MAP_LIMITS.sourcesPerNode) {
-      throw new Error(`Mind map sources must be an array of at most ${MIND_MAP_LIMITS.sourcesPerNode} references.`);
-    }
-    if (!Array.isArray(node.children) || node.children.length > MIND_MAP_LIMITS.aiNodes) {
-      throw new Error("Mind map children must be a bounded array.");
-    }
-    const uniqueSources = new Map<string, MindMapSource>();
-    for (const value of node.sources) {
-      const reference = record(value, "source reference");
-      assertKeys(reference, ["path", "symbol", "line"], "source reference");
-      if (typeof reference.path !== "string" || !isSafeSourcePath(reference.path)) {
-        throw new Error("Mind map contains an unsafe source path.");
-      }
-      const file = files.get(reference.path);
-      if (!file) throw new Error("Mind map references a file outside the scanned source.");
-      const source: MindMapSource = { path: file.path };
-      if (reference.line !== undefined) {
-        if (!Number.isSafeInteger(reference.line) || (reference.line as number) < 1 ||
-            (reference.line as number) > file.lineCount) {
-          throw new Error("Mind map references a line outside the source file.");
-        }
-        source.line = reference.line as number;
-      }
-      if (reference.symbol !== undefined) {
-        const name = boundedText(reference.symbol, "symbol", 512);
-        const matches = file.symbols.filter((symbol) => symbol.name === name);
-        const lines = new Set(matches.map((symbol) => symbol.line));
-        if (lines.size === 0 || (source.line !== undefined && !lines.has(source.line))) {
-          throw new Error("Mind map references an unknown symbol or declaration line.");
-        }
-        if (source.line === undefined && lines.size > 1) {
-          throw new Error("Mind map references an ambiguous symbol without its declaration line.");
-        }
-        source.symbol = name;
-        source.line ??= matches[0].line;
-      }
-      mappedFiles.add(file.path);
-      uniqueSources.set(JSON.stringify([source.path, source.symbol ?? "", source.line ?? 0]), source);
-    }
-    const children = node.children.map((child) => visit(child, depth + 1));
-    if (uniqueSources.size === 0 && children.length === 0) {
-      throw new Error("Every mind map leaf must cite scanned source evidence.");
-    }
-    // A provider may still return a generic web-page filename. Correct only
-    // that label from its one exact source path; retain meaningful concepts.
-    if (children.length === 0 && uniqueSources.size === 1) {
-      const source = Array.from(uniqueSources.values())[0];
-      const filename = source.path.split("/").pop() || source.path;
-      const humanName = mindMapFileDisplayName(source.path);
-      if (!source.symbol && humanName !== filename &&
-          (label === source.path || label.toLowerCase() === filename.toLowerCase())) {
-        label = clipText(humanName, MIND_MAP_LIMITS.labelCharacters);
-      }
-    }
-    return {
-      id,
-      label,
-      ...(description ? { description } : {}),
-      kind: depth === 1 ? "project" : "concept",
-      provenance: "ai",
-      sources: Array.from(uniqueSources.values()),
-      children,
-    };
-  }
-
-  const root = visit(envelope.root, 1);
-  if (root.children.length === 0 || mappedFiles.size === 0) {
-    throw new Error("Mind map needs at least one source-backed branch.");
-  }
-  return {
-    root,
-    nodeCount,
-    mappedFileCount: mappedFiles.size,
-    omittedFileCount: files.size - mappedFiles.size,
-  };
-}
-
-export function parseAiMindMapResponse(text: string, model: LocalDocumentationModel): MindMapTree {
-  if (typeof text !== "string" || text.length > MIND_MAP_LIMITS.responseCharacters) {
-    throw new Error("Mind map response is too large.");
-  }
-  let json = text.trim();
-  const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```$/i.exec(json);
-  if (fenced) json = fenced[1].trim();
-  let value: unknown;
-  try {
-    value = JSON.parse(json);
-  } catch {
-    throw new Error("Mind map response must be one complete JSON object.");
-  }
-  return validateAiMindMap(value, model);
-}
-
-function record(value: unknown, subject: string): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value) ||
-      ![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
-    throw new Error(`Mind map ${subject} must be a plain object.`);
-  }
-  if (Object.values(Object.getOwnPropertyDescriptors(value)).some((property) => property.get || property.set)) {
-    throw new Error(`Mind map ${subject} cannot contain accessors.`);
-  }
-  return value as Record<string, unknown>;
-}
-
-function assertKeys(value: Record<string, unknown>, allowed: string[], subject: string): void {
-  if (Object.keys(value).some((key) => !allowed.includes(key))) {
-    throw new Error(`Mind map ${subject} contains an unsupported property.`);
-  }
-}
-
-function boundedText(value: unknown, subject: string, limit: number): string {
-  if (typeof value !== "string" || !value.trim() || value.length > limit ||
-      /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value)) {
-    throw new Error(`Mind map ${subject} must be nonempty text of at most ${limit} characters.`);
-  }
-  return value.trim();
-}
-
-function isSafeSourcePath(value: string): boolean {
-  return value.length > 0 && value.length <= 4096 &&
-    !/^[a-z][a-z\d+.-]*:/i.test(value) &&
-    !value.startsWith("/") && !value.includes("\\") &&
-    !/[\u0000-\u001f\u007f]/.test(value) &&
-    !value.split("/").some((part) => part === ".." || part === "." || part === "");
 }
 
 function clipText(value: string, limit: number): string {

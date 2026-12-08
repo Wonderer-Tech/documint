@@ -67,7 +67,7 @@ function renderInput(input: HybridInput): string {
 export function buildHybridPrompt(inputs: readonly HybridInput[], budget: HybridBudget): HybridPrompt {
   return {
     systemPrompt: SYSTEM,
-    userPrompt: "Write one complete marked explanation for every source below. No headings, tables, code listings or text outside markers.\n\n" + inputs.map(renderInput).join("\n\n"),
+    userPrompt: "Write one complete marked explanation for every source below. No headings, tables, diagrams, code listings or text outside markers.\n\n" + inputs.map(renderInput).join("\n\n"),
     maxTokens: Math.min(budget.maxOutputTokens, inputs.reduce((sum, input) => sum + target(input, budget), 0)),
   };
 }
@@ -119,17 +119,17 @@ export function splitHybridInput(input: HybridInput, budget: HybridBudget): Hybr
     }
     // The upper bound may be a high surrogate followed by a low surrogate.
     if (best < source.length && /[\uD800-\uDBFF]/.test(source[best - 1] ?? "") && /[\uDC00-\uDFFF]/.test(source[best])) best--;
-    if (best <= start) throw new Error("Local context is too small for a semantic source fragment. Increase runtime context or reduce the optional output ceiling.");
+    if (best <= start) throw new Error("Model context is too small for a semantic source fragment. Increase runtime context or reduce the optional output ceiling.");
     if (best < source.length) {
       const newline = source.lastIndexOf("\n", best - 1) + 1;
       if (newline > start + Math.floor((best - start) * 0.6)) best = newline;
     }
     const next = piece(best);
-    if (!fits([next], budget)) throw new Error("Local context could not fit a source fragment.");
+    if (!fits([next], budget)) throw new Error("Model context could not fit a source fragment.");
     parts.push(next);
     start = best;
   }
-  if (!parts.length) throw new Error("Local context is too small for the semantic prompt.");
+  if (!parts.length) throw new Error("Model context is too small for the semantic prompt.");
   return parts;
 }
 

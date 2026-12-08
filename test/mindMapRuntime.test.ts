@@ -11,7 +11,6 @@ import { DocumentationError, type WorkspaceFile } from "../src/types";
 import { generateHtmlTemplate } from "../src/services/htmlTemplate";
 import { buildLocalDocumentationModel } from "../src/services/localDocumentationModel";
 import { buildLocalDocumentationDocument } from "../src/services/localDocumentationDocument";
-import * as mindMapGeneration from "../src/services/mindMapGeneration";
 import * as localCache from "../src/services/localDocumentationCache";
 import { renderMindMapMarkdown } from "../src/services/mindMapMarkdown";
 import { normalizeMindMapMode } from "../src/services/mindMapPolicy";
@@ -24,20 +23,14 @@ import { hardenGeneratedHtmlForOffline } from "../src/services/htmlOfflineHarden
 import { sanitizeMarkdown } from "../src/services/outputSanitizerCore";
 import { GENERATION_PROMPT_SCHEMA_VERSION } from "../src/services/generationCacheIdentity";
 import { getLocalPresetDefinition } from "../src/providers/localProviderPolicy";
-import type { MindMapData } from "../src/services/mindMapModel";
+import { buildLocalCodeMapData } from "../src/services/localCodeMapData";
+import { renderLocalArchitectureDocumentationFromModel } from "../src/services/localArchitectureDocumentation";
+import { buildLocalMindMap, type MindMapData } from "../src/services/mindMapModel";
 
 const files: WorkspaceFile[] = [
   { path: "src/main.ts", language: "typescript", content: 'import { store } from "./lib/store";\nexport function start() { return store(); }\n' },
   { path: "src/lib/store.ts", language: "typescript", content: "/** Stores source records. */\nexport function store() { return 1; }\n" },
 ];
-const response = JSON.stringify({
-  root: {
-    label: "Runtime Fixture", sources: [], children: [
-      { label: "Start the application", sources: [{ path: "src/main.ts", symbol: "start", line: 2 }], children: [] },
-      { label: "Store source records", sources: [{ path: "src/lib/store.ts", symbol: "store", line: 2 }], children: [] },
-    ],
-  },
-});
 const workspace = { name: "Runtime Fixture", uri: { fsPath: "/project", path: "/project", scheme: "file" } };
 const outputDirectory = "/project/documint/";
 
@@ -123,7 +116,9 @@ function boundary() {
     "./localProjectDocumentation": { renderLocalProjectDocumentationFromModel },
     "./hybridLocalAi": hybridLocalAi,
     "./htmlMarkdownSafety": { sanitizeRenderedMarkdownUrls },
-    "./mindMapGeneration": mindMapGeneration,
+    "./mindMapModel": { buildLocalMindMap },
+    "./localCodeMapData": { buildLocalCodeMapData },
+    "./localArchitectureDocumentation": { renderLocalArchitectureDocumentationFromModel },
     "./mindMapMarkdown": { renderMindMapMarkdown },
     "./mindMapPolicy": { normalizeMindMapMode },
     "../providers/localProviderPolicy": { getLocalPresetDefinition },
@@ -133,6 +128,7 @@ function boundary() {
     // outside these integration cases; actual map orchestration is not stubbed.
     "./documentationValidator": {},
   };
+  dependencies["./projectInputs"] = runtimeModule("src/services/projectInputs.ts", dependencies);
   dependencies["./outputSanitizer"] = runtimeModule("src/services/outputSanitizer.ts", dependencies);
   return { storage, writes, settings, token, dependencies };
 }
@@ -141,16 +137,13 @@ function aiRuntime() {
   const state = boundary();
   const rawCalls: Array<Record<string, any>> = [];
   const selectedProviders: string[] = [];
-  let duringRawRequest = () => {};
-  let beforeMap = () => {};
   const provider = {
     name: "custom", isLocal: true,
     getMaxContextWindow: () => 8192,
     getTokenCount: (text: string) => Math.ceil(text.length / 4),
     async generateMarkdownFromPrompt(params: Record<string, any>) {
       rawCalls.push(params);
-      duringRawRequest();
-      return { documentation: response, tokensUsed: 100, model: "test-model" };
+      throw new Error("Project Map must not call the provider");
     },
   };
   state.dependencies["../providers/providerFactory"] = {
@@ -168,20 +161,15 @@ function aiRuntime() {
   // Keep existing project/file AI requests out of these map-focused scenarios.
   generator.prepareFileDocumentationTasks = () => [];
   generator.ensureDocumentationAssets = async () => ({});
-  generator.generateProjectSummary = async () => "## Project overview\n\nRuntime integration fixture.";
   generator.generateAiFileDocumentationSections = async () => {
-    beforeMap();
     return files.map((file) => generator.formatFileDocumentationSection(file, "## Overview\n\nSource documentation."));
   };
   generator.saveDocumentationCache = async () => {};
-  generator.saveProjectVisualCache = async () => {};
   const run = (mode: "auto" | "local" | "off" = "auto") => generator.generateDocumentation(workspace, {
     provider: "custom", model: "test-model", contextWindow: 8192, outputFormat: "both", mindMapMode: mode,
   });
   return {
     ...state, rawCalls, selectedProviders, run,
-    duringRequest(callback: () => void) { duringRawRequest = callback; },
-    beforeMap(callback: () => void) { beforeMap = callback; },
   };
 }
 
@@ -191,29 +179,28 @@ function mapFromHtml(storage: Map<string, Buffer>): MindMapData | undefined {
   return payload ? JSON.parse(payload) : undefined;
 }
 
-test("AI generator writes both real rendered map surfaces and a reusable validated cache", async () => {
+test("AI and Local generate identical visual payloads without map inference, including on a warm run", async () => {
   const runtime = aiRuntime();
+  const legacyCache = outputDirectory + ".documint-mind-map-cache.json";
+  runtime.storage.set(legacyCache, Buffer.from("old AI map cache"));
   const paths = await runtime.run();
-  assert.equal(paths.markdown, outputDirectory + "documentation.md");
-  assert.equal(paths.html, outputDirectory + "documentation.html");
-  assert.deepEqual(runtime.selectedProviders, ["custom"]);
-  assert.equal(runtime.rawCalls.length, 1);
-  assert.equal(runtime.rawCalls[0].model, "test-model");
-  assert.equal(runtime.rawCalls[0].cancellationToken, runtime.token);
-  const map = mapFromHtml(runtime.storage)!;
-  assert.equal(map.local.mappedFileCount, 2);
-  assert.equal(map.ai?.mappedFileCount, 2);
-  assert.deepEqual(map.ai?.root.children[0].sources, [{ path: "src/main.ts", symbol: "start", line: 2 }]);
-  assert.match(runtime.storage.get(paths.markdown)!.toString("utf8"), /AI interpretation with source references checked/);
-  const cachePath = outputDirectory + mindMapGeneration.MIND_MAP_CACHE_FILE;
-  const cache = mindMapGeneration.parseMindMapCache(runtime.storage.get(cachePath)!.toString("utf8"));
-  assert.equal(cache?.response, response);
-  const firstCacheWrites = runtime.writes.filter((name) => name === cachePath).length;
+  const local = buildLocalDocumentationDocument(workspace.name, files, new SourceAnalyzer().analyzeProject(files));
+  const html = runtime.storage.get(paths.html)!.toString("utf8");
+  const localMapStorage = new Map([[paths.html, Buffer.from(local.html)]]);
+  assert.deepEqual(mapFromHtml(runtime.storage), mapFromHtml(localMapStorage));
+  function architecturePayload(report: string) {
+    const payload = /dataNode.textContent = (.+);$/.exec(report.split("\n").find(line => line.includes("dataNode.textContent = ")) ?? "")?.[1];
+    assert.ok(payload);
+    return JSON.parse(JSON.parse(payload));
+  }
+  assert.deepEqual(architecturePayload(html), architecturePayload(local.html));
+  assert.doesNotMatch(html, /<script[^>]+src="https?:/);
+  assert.doesNotMatch(html, /data-mm-view=/);
+  assert.match(runtime.storage.get(paths.markdown)!.toString("utf8"), /## Project Map/);
   await runtime.run();
-  assert.equal(mindMapGeneration.parseMindMapCache(runtime.storage.get(cachePath)!.toString("utf8"))?.key, cache?.key, "identical runtime inputs need an identical persisted cache key");
-  assert.equal(runtime.rawCalls.length, 1, "unchanged source and settings must reuse the persisted raw response");
-  assert.equal(runtime.writes.filter((name) => name === cachePath).length, firstCacheWrites, "a validated cache hit needs no cache rewrite");
-  assert.equal(mapFromHtml(runtime.storage)?.ai?.mappedFileCount, 2);
+  assert.equal(runtime.rawCalls.length, 0);
+  assert.equal(runtime.storage.get(legacyCache)?.toString(), "old AI map cache");
+  assert.ok(!runtime.writes.includes(legacyCache));
 });
 
 test("AI documentation source-only and disabled map modes do not call the raw map provider", async () => {
@@ -221,38 +208,20 @@ test("AI documentation source-only and disabled map modes do not call the raw ma
     const runtime = aiRuntime();
     await runtime.run(mode);
     assert.equal(runtime.rawCalls.length, 0);
-    assert.equal(runtime.storage.has(outputDirectory + mindMapGeneration.MIND_MAP_CACHE_FILE), false);
+    assert.equal(runtime.storage.has(outputDirectory + ".documint-mind-map-cache.json"), false);
     const map = mapFromHtml(runtime.storage);
     const markdown = runtime.storage.get(outputDirectory + "documentation.md")!.toString("utf8");
     if (mode === "local") {
       assert.equal(map?.local.mappedFileCount, 2);
-      assert.equal(map?.ai, undefined);
       assert.match(markdown, /No AI interpretation is used/);
     } else {
       assert.equal(map, undefined);
       assert.doesNotMatch(markdown, /## Project Map/);
+      const html = runtime.storage.get(outputDirectory + "documentation.html")!.toString("utf8");
+      assert.match(html, /<a[^>]+data-documint-file-path="src\/lib\/store.ts"/);
+      assert.match(html, /data-documint-local-code-map/);
     }
   }
-});
-
-test("cancelling the map request stops the real AI generator before output or map-cache writes", async () => {
-  const runtime = aiRuntime();
-  runtime.duringRequest(() => { runtime.token.isCancellationRequested = true; });
-  await assert.rejects(runtime.run(), /Generation cancelled/);
-  assert.equal(runtime.rawCalls.length, 1);
-  for (const name of ["documentation.md", "documentation.html", mindMapGeneration.MIND_MAP_CACHE_FILE]) {
-    assert.equal(runtime.storage.has(outputDirectory + name), false, name);
-  }
-});
-
-test("AI runtime detects settings drift before the map request and keeps source-only output", async () => {
-  const runtime = aiRuntime();
-  runtime.beforeMap(() => { runtime.settings.customApiEndpoint = "http://127.0.0.1:9876/v1/chat/completions"; });
-  await runtime.run();
-  assert.equal(runtime.rawCalls.length, 0);
-  assert.equal(mapFromHtml(runtime.storage)?.local.mappedFileCount, 2);
-  assert.equal(mapFromHtml(runtime.storage)?.ai, undefined);
-  assert.equal(runtime.storage.has(outputDirectory + mindMapGeneration.MIND_MAP_CACHE_FILE), false);
 });
 
 test("Local generator honors configured map visibility and invalidates then reuses actual output caches", async () => {
@@ -262,7 +231,6 @@ test("Local generator honors configured map visibility and invalidates then reus
   generator.setCancellationToken(state.token);
   await generator.generateDocumentation(workspace, { outputFormat: "both" });
   assert.equal(mapFromHtml(state.storage)?.local.mappedFileCount, 2);
-  assert.equal(mapFromHtml(state.storage)?.ai, undefined);
   const cachePath = outputDirectory + localCache.LOCAL_DOCUMENTATION_CACHE_FILE;
   const initial = localCache.parseLocalDocumentationCacheManifest(state.storage.get(cachePath)!.toString("utf8"))!;
   state.settings.mindMapMode = "off";
@@ -275,10 +243,11 @@ test("Local generator honors configured map visibility and invalidates then reus
   assert.equal(state.writes.length, writesBeforeHit, "unchanged Local outputs should be reused without rewriting reports");
   await generator.generateDocumentation(workspace, { outputFormat: "both", mindMapMode: "auto" });
   assert.equal(mapFromHtml(state.storage)?.local.mappedFileCount, 2, "explicit run visibility must override the disabled setting");
-  assert.equal(state.storage.has(outputDirectory + mindMapGeneration.MIND_MAP_CACHE_FILE), false);
+  assert.equal(state.storage.has(outputDirectory + ".documint-mind-map-cache.json"), false);
 });
 
-test("hybrid local run uses CPU overview, preserves every file, retries only missing semantics and caches successful sections", async () => {
+for (const providerName of ["ollama", "openai"] as const) {
+test(`${providerName} run uses CPU overview, preserves every file, retries only missing semantics and caches successful sections`, async () => {
   const state = boundary();
   const inputFiles: WorkspaceFile[] = [...files,
     { path: "config.json", language: "json", content: '{"enabled":true}' },
@@ -291,7 +260,7 @@ test("hybrid local run uses CPU overview, preserves every file, retries only mis
     timeoutMs: 0, transport: "ollama", thinking: false, temperature: 0.2, fingerprint: "fixture-runtime",
   };
   const provider = {
-    name: "ollama", isLocal: true,
+    name: providerName, isLocal: providerName === "ollama",
     async prepareLocalRuntime() { return runtime; },
     getMaxContextWindow: () => runtime.contextWindow,
     getTokenCount: (text: string) => Math.ceil(text.length / 4),
@@ -311,7 +280,7 @@ test("hybrid local run uses CPU overview, preserves every file, retries only mis
     },
   };
   state.dependencies["../providers/providerFactory"] = {
-    ProviderFactory: { resolveProviderName: () => "ollama", create: () => provider },
+    ProviderFactory: { resolveProviderName: () => providerName, create: () => provider },
   };
   const exports = runtimeModule("src/services/docGeneratorBase.ts", state.dependencies);
   const generator = Object.create(exports.DocGeneratorService.prototype);
@@ -321,7 +290,7 @@ test("hybrid local run uses CPU overview, preserves every file, retries only mis
   generator.ensureDocumentationAssets = async () => ({});
   generator.setCancellationToken(state.token);
   generator.setProgressCallback((event: { message: string }) => progress.push(event.message));
-  const options = { provider: "ollama", model: "test-model", contextWindow: 16384, mindMapMode: "off", outputFormat: "both" };
+  const options = { provider: providerName, model: "test-model", contextWindow: 16384, mindMapMode: "off", outputFormat: "both" };
   const paths = await generator.generateDocumentation(workspace, options);
   assert.equal(calls.length, 2);
   assert.doesNotMatch(calls.map(call => call.userPrompt).join("\n"), /config\.json|VERIFIED CONTEXT/);
@@ -336,3 +305,4 @@ test("hybrid local run uses CPU overview, preserves every file, retries only mis
   await generator.generateDocumentation(workspace, options);
   assert.equal(calls.length, 2, "same source and runtime must reuse semantic cache");
 });
+}

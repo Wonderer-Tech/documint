@@ -226,8 +226,7 @@ export abstract class BaseAIProvider implements AIProvider {
       `- State unknowns explicitly rather than guessing\n` +
       `- Lead with WHAT, follow with HOW, explain WHY\n` +
       `- Output only valid Markdown — no preamble, no meta-commentary\n` +
-      `- Use fenced code blocks with language tags\n` +
-      `- Mermaid diagrams must use valid Mermaid v10 syntax with real class/component names`
+      `- Use fenced code blocks with language tags`
     );
   }
 
@@ -239,7 +238,6 @@ export abstract class BaseAIProvider implements AIProvider {
       `- Every table must have real data rows — placeholder text like "Description" or "your value" is a hard failure\n` +
       `- Every code example must compile/run as written with real imported symbols\n` +
       `- If a section genuinely does not apply, write one sentence saying so (e.g., "No environment variables used.")\n` +
-      `- Mermaid diagrams must use valid Mermaid v10 syntax with real class/state names\n` +
       `- Never invent symbol names (functionName, ClassName, myMethod, doSomething) — use what is in the code\n` +
       `- State explicitly when information cannot be determined from the code alone\n` +
       `- Avoid hallucination: if something is not in the code, say "Cannot determine from code" rather than guessing`

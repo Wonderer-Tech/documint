@@ -24,7 +24,6 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
     var palette = ['#389e82', '#7a83c9', '#be8750', '#5296b9', '#ae73a2', '#779849'];
     var files = new Map(data.files.map(function (file) { return [file.path, file]; }));
     var hrefs = new Map(data.sourceHrefs || []);
-    var mode = data.ai ? 'ai' : 'local';
     var currentTree, nodes, parentById, depthById, allNodes, collapsed, selected, positions, visibleNodes, references;
     var activeRoot, dependencyMode = false, dependencyLayer;
     var focusHistory = [], virtualIds = [], focusSequence = 0, manualBranches = new Set();
@@ -53,9 +52,8 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
     function children(node) { return collapsed.has(node.id) ? [] : node.children; }
     function walkTree(node, visit, depth) { visit(node, depth || 0); node.children.forEach(function (child) { walkTree(child, visit, (depth || 0) + 1); }); }
     function displayFile(path) { var file = files.get(path); return file && file.displayName || path.split('/').pop() || path; }
-    function selectMode(next) {
-      mode = next === 'ai' && data.ai ? 'ai' : 'local';
-      currentTree = data[mode]; activeRoot = currentTree.root;
+    function initializeTree() {
+      currentTree = data.local; activeRoot = currentTree.root;
       focusHistory = []; virtualIds = []; manualBranches.clear(); semanticLevel = 1; previousVisible.clear();
       nodes = new Map(); parentById = new Map(); depthById = new Map(); allNodes = []; collapsed = new Set(); references = new Map();
       function visit(node, parent, depth) {
@@ -73,15 +71,10 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       visit(currentTree.root, null, 0);
       selected = currentTree.root.id;
       query = ''; search.value = ''; matchIds = []; matchIndex = -1; offMapMatches.clear();
-      host.querySelectorAll('[data-mm-view]').forEach(function (button) {
-        button.setAttribute('aria-pressed', String(button.getAttribute('data-mm-view') === mode));
-      });
-      host.querySelector('#dm-mm-provenance').textContent = mode === 'ai'
-        ? 'AI concepts are interpretations. File and symbol references are checked against this source snapshot; the explanations still need human review.'
-        : 'Source map · Built locally from detected modules, files and declarations. Branches show organization, not runtime call order.';
+      host.querySelector('#dm-mm-provenance').textContent = 'Source map · Built locally from detected modules, files and declarations.';
       updateSearchControls(); updateNavigation();
       draw(); fit(true); inspect(nodes.get(selected));
-      announce(mode === 'ai' ? 'AI concepts ready.' : 'Source map ready.');
+      announce('Source map ready.');
     }
 
     function layout() {
@@ -90,7 +83,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
     }
     function updateNavigation() {
       host.querySelector('#dm-mm-breadcrumb').textContent = focusHistory.map(function (item) { return item.root.label; }).concat([activeRoot.label]).join(' / ');
-      host.querySelector('#dm-mm-detail-level').textContent = ['Overview', 'Files / features', 'Symbols / concepts', 'Deep detail', 'Full detail'][semanticLevel - 1];
+      host.querySelector('#dm-mm-detail-level').textContent = ['Overview', 'Files', 'Symbols', 'Deep detail', 'Full detail'][semanticLevel - 1];
       host.querySelector('#dm-mm-depth').value = String(semanticLevel);
       host.querySelector('[data-mm-action="back"]').disabled = !focusHistory.length;
       host.querySelector('[data-mm-action="home"]').disabled = !focusHistory.length;
@@ -158,12 +151,12 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
           return make(displayFile(path), 'file', [{ path: path }], [], path);
         }), sourcePaths.length);
       }
-      // A multi-file concept is not equivalent to its first source file.
+      // A multi-file branch is not equivalent to its first source file.
       // It can be explored through Referenced files; a single-file focus can
       // also expose that file's exact symbols and dependencies.
       if (sourcePaths.length === 1) {
       group('Symbols', file.symbols.slice(0, 32).map(function (symbol) {
-        return make(symbol.name, 'concept', [{ path: file.path, symbol: symbol.name, line: symbol.line }], [], symbol.kind + ' · line ' + symbol.line);
+        return make(symbol.name, 'symbol', [{ path: file.path, symbol: symbol.name, line: symbol.line }], [], symbol.kind + ' · line ' + symbol.line);
       }), file.symbols.length);
       [['Uses', file.uses], ['Used by', file.usedBy]].forEach(function (pair) {
         var paths = pair[1].filter(function (path) { return files.has(path); });
@@ -467,11 +460,11 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
     function inspect(node) {
       details.replaceChildren();
       var sources = references.get(node.id) || node.sources;
-      details.appendChild(element('span', 'dm-mm-badge', node.provenance === 'ai' ? 'AI interpretation' : 'Source evidence'));
+      details.appendChild(element('span', 'dm-mm-badge', 'Source evidence'));
       details.appendChild(element('h3', '', node.label));
       if (node.description) details.appendChild(element('p', '', node.description));
       else if (node.kind === 'file') details.appendChild(element('p', '', 'No source description is available for this file.'));
-      else details.appendChild(element('p', '', node.provenance === 'ai' ? 'Concept grouped by the selected model. Inspect its source references below.' : 'A structural branch from the analyzed project. Select a branch or source file to explore its evidence.'));
+      else details.appendChild(element('p', '', 'A structural branch from the analyzed project. Select a branch or source file to explore its evidence.'));
       if (node.id !== activeRoot.id) details.appendChild(button('Focus on this node', function () { focusView(node.id); }));
       var metrics = element('div', 'dm-mm-metrics');
       metrics.appendChild(element('span', '', plural(node.children.length, 'branch')));
@@ -610,18 +603,18 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       background = getComputedStyle(stage).backgroundColor;
       var ink = colors.color;
       var output = vector('svg', { xmlns: NS, width: width, height: height, viewBox: '0 0 ' + width + ' ' + height, role: 'img' });
-      output.appendChild(vector('title', {}, data.projectName + ' — ' + (mode === 'ai' ? 'AI concepts' : 'Source mind map')));
+      output.appendChild(vector('title', {}, data.projectName + ' — ' + 'Project Map'));
       output.appendChild(vector('rect', { width: width, height: height, fill: background }));
       var projectLabel = String(data.projectName), maxTitleCharacters = Math.max(20, Math.min(70, Math.floor((width - margin * 2) / 19) - 12));
       if (Array.from(projectLabel).length > maxTitleCharacters) projectLabel = Array.from(projectLabel).slice(0, maxTitleCharacters - 1).join('') + '…';
       output.appendChild(vector('text', { x: margin, y: margin + 17, fill: ink, 'font-family': 'system-ui, sans-serif', 'font-size': 19, 'font-weight': 700 }, projectLabel + ' · Project Map'));
-      output.appendChild(vector('text', { x: margin, y: margin + 39, fill: ink, 'font-family': 'system-ui, sans-serif', 'font-size': 11, opacity: .75 }, (mode === 'ai' ? 'AI interpretation · source references checked' : 'Source structure · generated locally') + ' · ' + plural(visibleNodes.length, 'visible node') + ' · ' + currentTree.mappedFileCount + '/' + data.files.length + ' files mapped'));
+      output.appendChild(vector('text', { x: margin, y: margin + 39, fill: ink, 'font-family': 'system-ui, sans-serif', 'font-size': 11, opacity: .75 }, 'Source structure · generated locally' + ' · ' + plural(visibleNodes.length, 'visible node') + ' · ' + currentTree.mappedFileCount + '/' + data.files.length + ' files mapped'));
       output.appendChild(clone);
       return { text: new XMLSerializer().serializeToString(output), width: width, height: height };
     }
     function download(blob, extension) {
       var url = URL.createObjectURL(blob), link = document.createElement('a');
-      link.href = url; link.download = (String(data.projectName).replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'project') + '-mind-map-' + mode + '.' + extension;
+      link.href = url; link.download = (String(data.projectName).replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'project') + '-project-map.' + extension;
       document.body.appendChild(link); link.click(); link.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
     }
     async function exportImage(kind) {
@@ -646,7 +639,6 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       finally { if (imageUrl) URL.revokeObjectURL(imageUrl); exportBusy = false; controls.forEach(function (button) { button.disabled = false; }); }
     }
 
-    host.querySelectorAll('[data-mm-view]').forEach(function (control) { control.addEventListener('click', function () { selectMode(control.getAttribute('data-mm-view')); }); });
     host.querySelectorAll('[data-mm-action]').forEach(function (control) {
       control.addEventListener('click', function () {
         var action = control.getAttribute('data-mm-action');
@@ -771,7 +763,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
     }
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resizeMap).observe(stage);
     else window.addEventListener('resize', resizeMap);
-    selectMode(mode); host.classList.add('dm-mm-ready'); host.setAttribute('data-mm-ready', 'true'); document.body.classList.add('dm-has-mindmap');
+    initializeTree(); host.classList.add('dm-mm-ready'); host.setAttribute('data-mm-ready', 'true'); document.body.classList.add('dm-has-mindmap');
   } catch (error) {
     if (status) status.textContent = 'Interactive map is unavailable. Source links remain available below.';
   }

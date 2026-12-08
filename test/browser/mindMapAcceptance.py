@@ -76,7 +76,7 @@ with sync_playwright() as playwright:
             host.locator('#dm-mm-depth').select_option('1')
             expect(host.locator('#dm-mm-depth')).to_have_value('1')
             if name == "fallback":
-                assert "unavailable" in host.locator(".dm-mm-notice").inner_text()
+                expect(host.locator(".dm-mm-notice")).to_contain_text("Some source files could not be read")
                 assert host.locator('[data-mm-view="ai"]').count() == 0
 
             host.locator('[data-mm-action="collapse"]').click()
@@ -89,7 +89,7 @@ with sync_playwright() as playwright:
                     points.slice(i+1).every(b => Math.abs(a.e-b.e) >= 216 || Math.abs(a.f-b.f) >= 70));
             }""")
             assert nodes.count() > overview
-            tree = page.locator("#dm-mindmap-data").evaluate("e => { const d=JSON.parse(e.textContent); return d.ai || d.local; }")
+            tree = page.locator("#dm-mindmap-data").evaluate("e => { const d=JSON.parse(e.textContent); return d.local; }")
             assert nodes.count() == tree["nodeCount"]
             host.locator('[data-mm-action="fit"]').click()
             canvas_bounds = host.locator(".dm-mm-canvas").bounding_box()
@@ -142,10 +142,10 @@ with sync_playwright() as playwright:
             search.fill("readKey")
             expect(host.locator("#dm-mm-file-card .dm-mm-file-path")).to_have_text("src/security/credentials.ts")
             expect(host.locator("#dm-mm-file-card")).to_contain_text("readKey:2")
-            expect(host.locator('#dm-mm-file-card a[href="../src/security/credentials.ts#L2"]')).to_have_count(1 if name != "ai" else 2)
+            expect(host.locator('#dm-mm-file-card a[href="../src/security/credentials.ts#L2"]')).to_have_count(1)
             expect(host.locator("#dm-mm-coverage")).to_contain_text(f'{metadata["files"]} of {metadata["files"]}')
             assert host.locator('[data-mm-node][aria-selected="true"]').count() == 1
-            if name != "ai":
+            if name in ("local", "ai", "fallback"):
                 selected_id = host.locator('[data-mm-node][aria-selected="true"]').get_attribute("data-mm-node")
                 host.locator('[data-mm-action="focus"]').click()
                 expect(host.locator('#dm-mm-breadcrumb')).to_contain_text("credentials.ts")
@@ -180,13 +180,8 @@ with sync_playwright() as playwright:
             expect(search).to_have_value("")
             assert not page.locator("#searchInput").evaluate("e => e === document.activeElement")
 
-            if name == "ai":
-                expect(host.locator("#dm-mm-provenance")).to_contain_text("interpretations")
-                host.locator('[data-mm-view="local"]').click()
-                expect(host.locator('[data-mm-view="local"]')).to_have_attribute("aria-pressed", "true")
-                expect(host.locator("#dm-mm-details .dm-mm-badge").first).to_have_text("Source evidence")
-                host.locator('[data-mm-view="ai"]').click()
-                expect(host.locator("#dm-mm-details .dm-mm-badge").first).to_have_text("AI interpretation")
+            expect(host.locator("#dm-mm-provenance")).to_contain_text("Built locally")
+            assert host.locator("[data-mm-view]").count() == 0
 
             # Zoom and drag change the transform; Fit restores a usable overview.
             host.locator('[data-mm-action="collapse"]').click()
@@ -230,7 +225,7 @@ with sync_playwright() as playwright:
             expect(host).to_have_attribute("aria-modal", "true")
             assert page.locator("#mainContent").evaluate("e => e.inert")
             expect(fullscreen).to_have_attribute("aria-pressed", "true")
-            host.locator('[data-mm-view]').first.focus()
+            search.focus()
             page.keyboard.press("Shift+Tab")
             assert host.evaluate("e => e.contains(document.activeElement)")
             page.keyboard.press("Escape")

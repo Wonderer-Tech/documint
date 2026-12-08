@@ -23,9 +23,6 @@ export const HTML_MIND_MAP_STYLES = String.raw`
   .dm-mindmap button:hover:not(:disabled) { border-color: var(--mm-accent); background: color-mix(in srgb, var(--mm-accent) 7%, var(--mm-paper)); }
   .dm-mindmap button:disabled { opacity: .4; cursor: default; }
   .dm-mindmap :focus-visible { outline: 3px solid var(--mm-accent); outline-offset: 3px; }
-  .dm-mm-views { display: flex; gap: 3px; background: var(--mm-soft); padding: 4px; border: 1px solid var(--mm-line); border-radius: 12px; }
-  .dm-mindmap .dm-mm-views button { border-color: transparent; background: transparent; }
-  .dm-mindmap .dm-mm-views button[aria-pressed="true"] { background: var(--mm-paper); border-color: var(--mm-line); color: var(--mm-accent); box-shadow: 0 2px 4px #00000008; }
   .dm-mindmap .dm-mm-provenance { margin: 0; padding: 0 26px 17px; font-size: 11px; color: var(--mm-muted); line-height: 1.65; }
   .dm-mindmap .dm-mm-notice { margin: 0 26px 15px; padding: 9px 12px; background: var(--mm-soft); border-radius: 8px; color: var(--mm-muted); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
   .dm-mm-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 16px; background: color-mix(in srgb, var(--mm-soft) 35%, var(--mm-paper)); border-top: 1px solid var(--mm-line); border-bottom: 1px solid var(--mm-line); }
@@ -121,7 +118,7 @@ export const HTML_MIND_MAP_STYLES = String.raw`
   .dm-mm-node .dm-mm-node-body { fill:var(--mm-paper); stroke-width:1.4; }
   .dm-mm-node[data-mm-kind="project"] .dm-mm-node-body { fill:var(--mm-elevated); stroke-width:2.5; }
   .dm-mm-node[data-mm-kind="module"] .dm-mm-node-body,.dm-mm-node[data-mm-kind="group"] .dm-mm-node-body { fill:color-mix(in srgb,var(--mm-branch,var(--mm-accent)) 8%,var(--mm-paper)); }
-  .dm-mm-node[data-mm-kind="concept"] .dm-mm-node-body { fill:color-mix(in srgb,var(--mm-branch,var(--mm-accent)) 5%,var(--mm-paper)); }
+  .dm-mm-node[data-mm-kind="symbol"] .dm-mm-node-body { fill:color-mix(in srgb,var(--mm-branch,var(--mm-accent)) 5%,var(--mm-paper)); }
   .dm-mm-node .dm-mm-node-label { font-size:13px; font-weight:650; }
   .dm-mm-node.dm-mm-root .dm-mm-node-label { font-weight:800; }
   .dm-mm-node .dm-mm-node-meta { font-size:10px; }
@@ -185,8 +182,6 @@ export const HTML_MIND_MAP_STYLES = String.raw`
     .dm-mm-fullscreen .dm-mm-heading { flex-direction: row; align-items: center; padding: 10px; gap: 6px; }
     .dm-mm-fullscreen .dm-mm-subtitle, .dm-mm-fullscreen .dm-mm-eyebrow { display: none; }
     .dm-mm-fullscreen h2#dm-mm-title { font-size: 19px; }
-    .dm-mm-fullscreen .dm-mm-views { padding: 2px; }
-    .dm-mm-fullscreen .dm-mm-views button { padding: 5px 7px; font-size: 10px; min-height: 30px; }
     .dm-mm-fullscreen .dm-mm-provenance { font-size: 10px; padding: 0 10px 7px; }
   }
   @media (max-width: 768px) {

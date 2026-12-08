@@ -4,13 +4,11 @@ import { relativeSourceHref } from "./sourceLink";
 
 /** A readable outline; the interactive graph and its JSON stay in HTML. */
 export function renderMindMapMarkdown(data: MindMapData): string {
-  const tree = data.ai ?? data.local;
+  const tree = data.local;
   const lines = [
     "## Project Map",
     "",
-    data.ai
-      ? "AI interpretation with source references checked against the scanned project. Labels and explanations still need human review."
-      : "Source map grouped by actual project modules and files. No AI interpretation is used.",
+    "Source map grouped by actual project modules and files. No AI interpretation is used.",
     "",
     `${tree.mappedFileCount} of ${data.files.length} scanned files are represented in this map. Choose HTML or Both output to explore search, source details, zoom, and image export.`,
     "",

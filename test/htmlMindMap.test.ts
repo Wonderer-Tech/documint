@@ -67,19 +67,6 @@ test("mind map provides encoded portable source links and does not mutate the mo
   assert.equal(JSON.stringify(data), snapshot);
 });
 
-test("AI concepts are available only with validated AI data and retain the source view", () => {
-  const data = fixture();
-  assert.ok(!renderMindMapFragments(data).markup.includes('data-mm-view="ai"'));
-  data.ai = {
-    ...data.local,
-    root: { ...data.local.root, id: "ai-0", provenance: "ai", label: "Documentation pipeline" },
-  };
-  const rendered = renderMindMapFragments(data);
-  assert.ok(rendered.markup.includes('data-mm-view="ai" aria-pressed="true"'));
-  assert.ok(rendered.markup.includes('data-mm-view="local" aria-pressed="false"'));
-  assert.equal(embeddedPayload(rendered.markup).ai?.root.label, "Documentation pipeline");
-});
-
 test("mind map runtime is valid standalone JavaScript and safely skips pages without a map", () => {
   const rendered = renderMindMapFragments(fixture());
   const runtime = rendered.script.replace(/^<script[^>]*>/, "").replace(/<\/script>$/, "");

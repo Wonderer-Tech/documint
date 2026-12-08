@@ -29,25 +29,8 @@ test("project visuals no longer generate the hard-coded DocuMint workflow", () =
   }
 });
 
-test("project visual cache version invalidates pre-workflow-removal cache", () => {
-  assert.match(
-    source,
-    /VISUAL_CACHE_VERSION\s*=\s*"project-visuals-v3"/,
-  );
-  assert.doesNotMatch(
-    source,
-    /VISUAL_CACHE_VERSION\s*=\s*"project-visuals-v2"/,
-  );
-});
-
-test("source-grounded architecture visuals remain enabled", () => {
-  for (const required of [
-    "Visual Blueprint: Architecture Map",
-    "Editable Diagram Export",
-    "D2 Style Architecture Source",
-    "Whiteboard Architecture Sketch",
-    "Interactive Dependency Graph",
-  ]) {
-    assert.ok(source.includes(required), `missing architecture visual: ${required}`);
-  }
+test("AI architecture delegates to the shared source visual builders", () => {
+  assert.match(source, /renderLocalArchitectureDocumentationFromModel\(sourceModel\)/);
+  assert.match(source, /buildLocalCodeMapData\(sourceModel\)/);
+  assert.doesNotMatch(source, /buildArchitectureBlueprint|generateArchitectureMermaid|loadProjectVisualCache/);
 });

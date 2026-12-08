@@ -206,7 +206,7 @@ The project map stays conservative: when a fact is not supported by source evide
 
 ## Project Map
 
-Explore a codebase through a **source-grounded interactive tree**, from architecture and features down to files and declarations. The Project Map appears in generated HTML documentation, with a compact outline in Markdown.
+Explore a codebase through a **source-grounded interactive tree**, from modules down to files and declarations. The Project Map appears in generated HTML documentation, with a compact outline in Markdown.
 
 Generate and open an HTML report to explore the interactive tree. This feature is currently in development on the `feat/interactive-ai-mind-map` branch.
 
@@ -215,7 +215,6 @@ Generate and open an HTML report to explore the interactive tree. This feature i
 | Feature | What it does |
 | --- | --- |
 | **Source Map** | Deterministic modules and files from the canonical source model; no AI request in Local mode. |
-| **AI Concepts** | Semantic feature and responsibility grouping from your selected provider, with checked file, symbol and line references. |
 | **Tree layout** | The original centered project with balanced left/right hierarchical branches, aligned depth columns and compact visible rows. |
 | **Semantic detail** | Reveal deeper branches with the explicit Detail selector; focus on a file to explore declarations and dependencies. Zoom controls only the camera. |
 | **Focus navigation** | Double-click or choose Focus; use Back/Project. Open even files found outside the bounded map from the inspector. |
@@ -235,8 +234,8 @@ The sidebar automatically follows the selected documentation mode. The existing 
 
 | Value | Behavior |
 | --- | --- |
-| `auto` (default) | Source map in Local mode; source and AI concept maps in AI mode. AI adds one request when not cached. |
-| `local` | Source map only, including when the rest of the report uses AI. |
+| `auto` (default) | Source-backed Project Map in every mode. |
+| `local` | Compatibility alias for auto. |
 | `off` | Omit the map and its Markdown outline. |
 
 The local tree is bounded to 600 nodes and the AI tree to 120 nodes; larger source groups expand progressively. Search and file details retain the full indexed source set, including files outside the canvas. The compact Markdown outline is limited to 48 nodes. Page labels are derived from paths rather than invented application titles; AI explanations remain interpretations, not proven runtime behavior. Invalid or unavailable AI output falls back to the Source Map.
@@ -349,7 +348,7 @@ Contributed commands:
 - `aiDocGenerator.generateDocumentation` - Generate documentation
 - `aiDocGenerator.cancelGeneration` - Cancel generation
 - `aiDocGenerator.configureApiKey` - Configure API key
-- `aiDocGenerator.clearCache` - Clear AI documentation, visual, mind-map, generation-settings, and Local documentation cache markers
+- `aiDocGenerator.clearCache` - Clear AI and Local documentation caches, generation settings, and legacy caches
 
 Internal scope commands used by sidebar:
 
@@ -463,7 +462,7 @@ Custom endpoint example:
 | Mode | Network / API Key | What It Generates |
 |------|-------------------|-------------------|
 | `local` | None required | Deterministic project facts, source tree, trusted descriptions, detected APIs/imports/TODOs/environment references, resolved dependencies, a compact module Mermaid view in Markdown, and the interactive Local project map in HTML. No semantic AI inference is added. |
-| `ai` | Depends on provider | Source-grounded documentation enhanced with provider-generated explanations, examples, architecture/design notes, and other semantic sections when supported by source evidence. |
+| `ai` | Depends on provider | The same source facts and visuals, with provider-generated explanations of file purpose, control flow, and other behavior supported by the source. |
 
 Local mode deliberately hides provider/model/authentication and Documentation Depth controls because they do not affect Local output.
 
@@ -490,10 +489,8 @@ Generated output is written to a dedicated `documint/` directory in the workspac
 - `documint/documentation.md`
 - `documint/documentation.html`
 - `documint/.documint-cache.json` — AI documentation cache
-- `documint/.documint-visual-cache.json` — AI visual cache
 - `documint/.documint-generation-cache-key.json` — AI cache compatibility marker
 - `documint/.documint-local-cache.json` — Local source/output cache manifest
-- `documint/.documint-mind-map-cache.json` — Validated AI mind-map cache, reused only for matching source and generation settings
 
 DocuMint no longer writes generated output into your project's `docs/` directory. Existing legacy `docs/` files are not moved or deleted automatically.
 
@@ -506,7 +503,7 @@ The HTML renderer includes:
 - Local file/description/export search with Ctrl/Cmd+K
 - Theme toggle
 - Question-first Local project map
-- Interactive Project Map with source and AI views, evidence inspection, and SVG/PNG export
+- Interactive Project Map with evidence inspection and SVG/PNG export
 - File-size treemap and dependency-reach view
 - Suggested reading path
 - Connected file cards with Uses / Used by relationships
@@ -514,7 +511,7 @@ The HTML renderer includes:
 - Project tree and deterministic architecture/dependency facts
 - Copy-to-clipboard for code blocks
 
-AI output can additionally include richer source-grounded visual/semantic sections depending on the selected depth and available evidence.
+AI output adds behavioral explanations tailored to the selected depth and available source evidence.
 
 ## Project Structure
 
@@ -732,4 +729,4 @@ Larger contexts consume more memory. Verify `ollama ps` after changing the conte
 
 #### Hybrid local AI generation
 
-Ollama and LM Studio AI runs use one canonical source model for the project overview, verified file facts, and automatic Project Map. The CPU renders API signatures, imports, relationships and other source evidence. Only executable or uncertain files need model interpretation; empty files, valid JSON, and narrowly recognized type-only import/re-export files use source facts without inference. Semantic prompts contain source once and request depth-aware behavioral explanations instead of reproducing reference tables. Oversized source is split without dropping text. Complete marked sections from partial batches are retained; failed semantic sections keep factual documentation and are not cached as successes. The sidebar reports actual token usage where the runtime exposes it, request counts, summed request times and measured Ollama decode throughput. These are not promises of a particular speedup. Cloud AI and the no-AI Local mode retain their existing behavior.
+All generation modes use one canonical source model for the project overview, verified file facts, and automatic Project Map. The CPU renders API signatures, imports, relationships and other source evidence. Only executable or uncertain files need model interpretation; empty files, valid JSON, and narrowly recognized type-only import/re-export files use source facts without inference. Semantic prompts contain source once and request depth-aware behavioral explanations instead of reproducing reference tables. Oversized source is split without dropping text. Complete marked sections from partial batches are retained; failed semantic sections keep factual documentation and are not cached as successes. The sidebar reports actual token usage where the runtime exposes it, request counts, summed request times and measured Ollama decode throughput. These are not promises of a particular speedup. The same source-backed architecture and dependency views work offline in all modes.

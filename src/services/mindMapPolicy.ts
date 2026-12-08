@@ -1,4 +1,4 @@
-/** Mind maps follow the selected documentation mode unless explicitly disabled. */
+/** The source-backed Project Map is enabled unless explicitly disabled. */
 export type MindMapMode = "auto" | "local" | "off";
 
 export function normalizeMindMapMode(value: unknown): MindMapMode {

@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { SourceAnalyzer } from "../../src/analyzer/sourceAnalyzer";
 import { buildLocalDocumentationDocument } from "../../src/services/localDocumentationDocument";
 import { buildLocalDocumentationModel } from "../../src/services/localDocumentationModel";
-import { buildLocalMindMap, validateAiMindMap } from "../../src/services/mindMapModel";
+import { buildLocalMindMap } from "../../src/services/mindMapModel";
 import { generateHtmlTemplate } from "../../src/services/htmlTemplate";
 import { sanitizeHtml } from "../../src/services/outputSanitizerCore";
 import { hardenGeneratedHtmlForOffline } from "../../src/services/htmlOfflineHardening";
@@ -29,42 +29,6 @@ const analyzer = new SourceAnalyzer();
 const project = analyzer.analyzeProject(files);
 const model = buildLocalDocumentationModel("Atlas Documentation", files, project);
 const sourceMap = buildLocalMindMap(model);
-function source(path: string, symbol?: string) {
-  const file = model.files.find((candidate) => candidate.path === path)!;
-  const declaration = symbol ? file.symbols.find((candidate) => candidate.name === symbol)! : undefined;
-  return { path, ...(declaration ? { symbol: declaration.name, line: declaration.line } : {}) };
-}
-function leaf(label: string, path: string, symbol?: string) {
-  return { label, sources: [source(path, symbol)], children: [] };
-}
-const ai = validateAiMindMap({ root: {
-  label: "Atlas Documentation",
-  description: "An interpretation of how this source supports generating and exploring documentation.",
-  sources: [],
-  children: [
-    { label: "Discover source", description: "Collect files and extract their declarations.", sources: [], children: [
-      leaf("Workspace scanning", "src/scanner/scan.ts", "scan"),
-      leaf("Source analysis", "src/scanner/analyze.ts", "analyze"),
-    ] },
-    { label: "Generate explanations", description: "Coordinate documentation and the selected provider.", sources: [], children: [
-      leaf("Generation pipeline", "src/documents/generate.ts", "generate"),
-      leaf("Provider selection", "src/providers/factory.ts", "createProvider"),
-      leaf("Local models", "src/providers/local.ts", "localProvider"),
-    ] },
-    { label: "Explore and share", sources: [], children: [
-      leaf("Offline reports", "src/documents/render.ts", "render"),
-      leaf("Map layout", "src/maps/layout.ts", "layout"),
-      leaf("Image exports", "src/maps/export.ts", "exportImage"),
-    ] },
-    { label: "Project foundations", sources: [], children: [
-      leaf("Entry point", "src/main.ts", "start"),
-      leaf("Credential storage", "src/security/credentials.ts", "readKey"),
-      leaf("Build and test", "package.json"),
-      leaf("Literal source labels", "src/(notes)/[draft] <tag>.ts", "escaped"),
-    ] },
-  ],
-} }, model);
-
 function emit(name: string, html: string) {
   writeFileSync(`${output}/${name}.html`, hardenGeneratedHtmlForOffline(sanitizeHtml(html)));
 }
@@ -72,8 +36,8 @@ const local = buildLocalDocumentationDocument(model.projectName, files, project)
 emit("local", local.html);
 const contentHtml = model.files.map((file, index) => `<h1 id="source-file-${index}" data-documint-file-path="${file.path.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;")}">Source file ${index}</h1>`).join("\n");
 const template = { title: "Atlas — Mind Map", projectName: model.projectName, tocHtml: "", contentHtml, fileCount: files.length, generationDate: "2026-12-04T00:00:00Z", externalAssets: false };
-emit("ai", generateHtmlTemplate({ ...template, mindMap: { ...sourceMap, ai } }));
-emit("fallback", generateHtmlTemplate({ ...template, mindMap: { ...sourceMap, notice: "AI enrichment was unavailable. The source map is ready to explore." } }));
+emit("ai", generateHtmlTemplate({ ...template, mindMap: sourceMap }));
+emit("fallback", generateHtmlTemplate({ ...template, mindMap: { ...sourceMap, notice: "Some source files could not be read. The Project Map shows the available files." } }));
 emit("empty", generateHtmlTemplate({ ...template, fileCount: 0, contentHtml: "", mindMap: buildLocalMindMap(buildLocalDocumentationModel("Empty project", [], analyzer.analyzeProject([]))) }));
 const hostileMap = buildLocalMindMap(model);
 hostileMap.local.root.label = '</script><img src=x onerror="window.mindMapInjected=true">';
@@ -83,4 +47,4 @@ const largeFiles = Array.from({ length: 700 }, (_, index) => ({ path: `src/modul
 const largeModel = buildLocalDocumentationModel("Large source map", largeFiles, analyzer.analyzeProject(largeFiles));
 emit("large", generateHtmlTemplate({ ...template, fileCount: largeFiles.length, contentHtml: "", mindMap: buildLocalMindMap(largeModel) }));
 writeFileSync(`${output}/sidebar.html`, buildSidebarHtml({ nonce: "mind-map-browser-fixture", cspSource: "'self'" }));
-writeFileSync(`${output}/fixtures.json`, JSON.stringify({ files: files.length, aiNodes: ai.nodeCount, localNodes: sourceMap.local.nodeCount }, null, 2));
+writeFileSync(`${output}/fixtures.json`, JSON.stringify({ files: files.length, localNodes: sourceMap.local.nodeCount }, null, 2));

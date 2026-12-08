@@ -1,3 +1,4 @@
+import { readProjectInputs } from "./projectInputs";
 import * as vscode from "vscode";
 import { SourceAnalyzer } from "../analyzer/sourceAnalyzer";
 import { WorkspaceScanner } from "../scanner/workspaceScanner";
@@ -77,22 +78,11 @@ export class LocalDocumentationGenerator {
     this.throwIfCancelled("parse");
     const outputFormat = options.outputFormat ?? "both";
     const docsFolder = vscode.Uri.joinPath(workspaceFolder.uri, DOCUMINT_OUTPUT_DIRECTORY);
-    const readme = await this.readOptionalProjectFile(
-      workspaceFolder,
-      ["README.md", "README.MD", "readme.md"],
-    );
-    const makefile = await this.readOptionalProjectFile(
-      workspaceFolder,
-      ["Makefile", "makefile"],
-    );
-    const dockerfile = await this.readOptionalProjectFile(
-      workspaceFolder,
-      ["Dockerfile", "dockerfile"],
-    );
+    const projectInputs = await readProjectInputs(workspaceFolder);
     const cacheKey = buildLocalDocumentationCacheKey(
       workspaceFolder.name,
       files,
-      { readme, makefile, dockerfile, mindMap },
+      { ...projectInputs, mindMap },
     );
 
     this.report({
@@ -147,7 +137,7 @@ export class LocalDocumentationGenerator {
       workspaceFolder.name,
       files,
       project,
-      { readme, makefile, dockerfile, mindMap },
+      { ...projectInputs, mindMap },
     );
 
     this.throwIfCancelled("write");
@@ -211,22 +201,6 @@ export class LocalDocumentationGenerator {
     });
 
     return outputPaths;
-  }
-
-  private async readOptionalProjectFile(
-    workspaceFolder: vscode.WorkspaceFolder,
-    names: string[],
-  ): Promise<string | undefined> {
-    for (const name of names) {
-      const uri = vscode.Uri.joinPath(workspaceFolder.uri, name);
-      try {
-        const content = await vscode.workspace.fs.readFile(uri);
-        return Buffer.from(content).toString("utf-8");
-      } catch {
-        // Optional project metadata/build file. Try the next known casing.
-      }
-    }
-    return undefined;
   }
 
   private async tryReuseCachedOutputs(
