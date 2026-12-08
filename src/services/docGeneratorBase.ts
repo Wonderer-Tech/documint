@@ -676,7 +676,11 @@ export class DocGeneratorService {
         Math.min(providerWindow, context.contextWindow || providerWindow),
       maxOutputTokens: this.localRuntime?.maxOutputTokens ??
         (getDocuMintConfiguration().get<number>("maxTokens") || 4000),
-      countTokens: text => this.aiProvider.getTokenCount(text),
+      // Punctuation-heavy code can significantly exceed the generic four-character
+      // estimate. Leave extra input headroom in Ollama before planning chunks.
+      countTokens: this.localRuntime?.transport === "ollama"
+        ? text => Math.max(this.aiProvider.getTokenCount(text), Math.ceil(Buffer.byteLength(text, "utf8") / 2))
+        : text => this.aiProvider.getTokenCount(text),
     };
   }
 
@@ -884,7 +888,7 @@ export class DocGeneratorService {
     return this.hashJson({
       promptVersion: DocGeneratorService.PROMPT_VERSION,
       localRuntime: this.localRuntime?.fingerprint,
-      localHybridPolicy: this.localRuntime ? "hybrid-v1" : undefined,
+      localHybridPolicy: this.localRuntime ? "hybrid-v2" : undefined,
       providerName: input.providerName,
       model: input.model,
       depth: input.depth,

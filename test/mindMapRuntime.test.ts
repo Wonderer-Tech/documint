@@ -355,3 +355,21 @@ test("AI file batches checkpoint the cache without overlapping writes and keep c
   await assert.rejects(generator.generateAiFileDocumentationSections(tasks, 1, { entries: {} }, workspace.uri), /Generation cancelled/);
   assert.deepEqual(persisted, tasks.slice(0, 4).map(task => task.file.path));
 });
+
+test("Ollama plans code-heavy semantic requests with headroom beyond the generic estimator", () => {
+  const state = boundary();
+  state.dependencies["../providers/providerFactory"] = {};
+  const { DocGeneratorService } = runtimeModule("src/services/docGeneratorBase.ts", state.dependencies);
+  const generator = Object.create(DocGeneratorService.prototype);
+  generator.localRuntime = { contextWindow: 8192, maxOutputTokens: 4096, transport: "ollama" };
+  generator.aiProvider = { getMaxContextWindow: () => 8192, getTokenCount: (text: string) => Math.ceil(text.length / 4) };
+  const budget = generator.hybridBudget({ model: "qwen3:14b" });
+  const source = '<div data-key="x">{{ lookup[key] ?? [] }}</div>\n'.repeat(480);
+  const parts = hybridLocalAi.splitHybridInput({ id: 0, path: "view.html", language: "html", source, depth: "simple" }, budget);
+  assert.ok(parts.length > 1);
+  assert.equal(parts.map(part => part.source).join(""), source);
+  for (const part of parts) {
+    const prompt = hybridLocalAi.buildHybridPrompt([part], budget);
+    assert.ok(Math.ceil(Buffer.byteLength(prompt.userPrompt) / 2) + prompt.maxTokens + 500 < 8192);
+  }
+});

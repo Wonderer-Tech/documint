@@ -224,7 +224,7 @@ export class LocalOpenAICompatibleProvider extends BaseAIProvider {
     if (transport === "ollama") {
       endpoint = OLLAMA + "/api/chat";
       body = {
-        model, messages: params.messages, stream: false,
+        model, messages: params.messages, stream: false, truncate: false, shift: false,
         ...(thinking !== undefined ? { think: thinking } : {}),
         options: { num_ctx: contextWindow, num_predict: maxTokens, temperature },
       };

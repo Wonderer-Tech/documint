@@ -7,7 +7,7 @@ export const GENERATION_CACHE_POLICY_VERSION = "generation-cache-policy-v15";
  * materially change generated documentation. This invalidates persisted AI
  * sections even when provider/model settings and source files are unchanged.
  */
-export const GENERATION_PROMPT_SCHEMA_VERSION = "documint-prompts-2026-12-08";
+export const GENERATION_PROMPT_SCHEMA_VERSION = "documint-prompts-2026-12-08-v2";
 
 export interface GenerationCacheIdentityInput {
   providerName: string;
