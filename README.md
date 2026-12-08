@@ -7,13 +7,13 @@
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 ![VS Code](https://img.shields.io/badge/VS%20Code-%3E%3D1.146.0-blue)
 ![Version](https://img.shields.io/badge/version-1.0.11-green)
-![Marketplace installs](https://img.shields.io/badge/Marketplace%20installs-600%2B-brightgreen)
+![Marketplace installs](https://img.shields.io/badge/Marketplace%20installs-700%2B-brightgreen)
 
 Generate searchable **Markdown and HTML documentation** for a workspace, folder, or file. Explore project structure, dependencies, APIs, and source links straight from the report.
 
 [Install from VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=wonderertech.documint) · [Releases](https://github.com/Wonderer-Tech/documint/releases) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
-600+ Marketplace downloads and counting.
+700+ Marketplace downloads and counting.
 
 <table>
   <tr>
