@@ -273,13 +273,24 @@ test("prompt sampling preserves small modules alongside one disproportionately l
 
 test("generic web page files show meaningful route labels without replacing source paths", () => {
   const model = fixture([
-    { path: "src/app/page.jsx", language: "javascriptreact", content: "export default function Home() { return null; }" },
-    { path: "src/app/(shop)/products/[id]/page.tsx", language: "typescriptreact", content: "export default function Product() { return null; }" },
-    { path: "pages/about-us.jsx", language: "javascriptreact", content: "export default function About() { return null; }" },
+    { path: "src/app/page.jsx", language: "javascript", content: "export default function Home() { return null; }" },
+    { path: "src/app/(shop)/products/[id]/page.tsx", language: "typescript", content: "export default function Product() { return null; }" },
+    { path: "pages/about-us.jsx", language: "javascript", content: "export default function About() { return null; }" },
   ]);
   const map = buildLocalMindMap(model);
   const leaves = allNodes(map.local.root).filter(node => node.kind === "file");
   assert.equal(leaves.find(node => node.sources[0].path === "src/app/page.jsx")?.label, "Home");
   assert.equal(leaves.find(node => node.sources[0].path === "src/app/(shop)/products/[id]/page.tsx")?.label, "Products / ID");
   assert.equal(leaves.find(node => node.sources[0].path === "pages/about-us.jsx")?.label, "About Us");
+});
+
+test("AI generic page labels are repaired from verified single-file references", () => {
+  const model = fixture([{ path: "src/app/(marketing)/contact-us/page.jsx", language: "javascript", content: "export default function Contact() { return null; }" }]);
+  const tree = validateAiMindMap({ root: { label: "Site", sources: [], children: [
+    { label: "page.jsx", sources: [{ path: model.files[0].path }], children: [] },
+    { label: "Contact workflow", sources: [{ path: model.files[0].path }], children: [] },
+  ] } }, model);
+  assert.equal(tree.root.children[0].label, "Contact Us");
+  assert.equal(tree.root.children[1].label, "Contact workflow");
+  assert.equal(tree.root.children[0].sources[0].path, "src/app/(marketing)/contact-us/page.jsx");
 });

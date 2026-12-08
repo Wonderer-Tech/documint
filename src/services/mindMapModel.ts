@@ -161,7 +161,7 @@ export function buildLocalMindMap(model: LocalDocumentationModel): MindMapData {
       const children = nodes.slice(start, start + clusterSize);
       result.push({
         id: "local-" + nextId++,
-        label: label + " " + (start + 1) + "–" + (start + children.length),
+        label: (label === "Modules" && children.every(child => child.label.includes("/") && child.label.split("/")[0] === children[0].label.split("/")[0]) ? children[0].label.split("/")[0] + " · " : "") + label + " " + (start + 1) + "–" + (start + children.length),
         description: "Structural group for progressive exploration; expand or focus to inspect the members.",
         kind: "group", provenance: "source", sources: [], children,
         fileCount: children.reduce((sum, child) => sum + (child.fileCount ?? 1), 0),
@@ -251,7 +251,7 @@ export function validateAiMindMap(raw: unknown, model: LocalDocumentationModel):
     }
     assertKeys(node, ["label", "description", "sources", "children", "id", "kind", "provenance"], "node");
     const id = `ai-${nodeCount - 1}`;
-    const label = boundedText(node.label, "label", MIND_MAP_LIMITS.labelCharacters);
+    let label = boundedText(node.label, "label", MIND_MAP_LIMITS.labelCharacters);
     const description = node.description === undefined
       ? undefined
       : boundedText(node.description, "description", MIND_MAP_LIMITS.descriptionCharacters);
@@ -297,6 +297,17 @@ export function validateAiMindMap(raw: unknown, model: LocalDocumentationModel):
     const children = node.children.map((child) => visit(child, depth + 1));
     if (uniqueSources.size === 0 && children.length === 0) {
       throw new Error("Every mind map leaf must cite scanned source evidence.");
+    }
+    // A provider may still return a generic web-page filename. Correct only
+    // that label from its one exact source path; retain meaningful concepts.
+    if (children.length === 0 && uniqueSources.size === 1) {
+      const source = Array.from(uniqueSources.values())[0];
+      const filename = source.path.split("/").pop() || source.path;
+      const humanName = mindMapFileDisplayName(source.path);
+      if (!source.symbol && humanName !== filename &&
+          (label === source.path || label.toLowerCase() === filename.toLowerCase())) {
+        label = clipText(humanName, MIND_MAP_LIMITS.labelCharacters);
+      }
     }
     return {
       id,

@@ -61,7 +61,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       function visit(node, parent, depth) {
         nodes.set(node.id, node); depthById.set(node.id, depth); allNodes.push(node);
         if (parent) parentById.set(node.id, parent.id);
-        if (depth >= (currentTree.nodeCount <= 14 ? 2 : 1) && node.children.length) collapsed.add(node.id);
+        if (depth >= 1 && node.children.length) collapsed.add(node.id);
         node.children.forEach(function (child) { visit(child, node, depth + 1); });
         var sources = [], seen = new Set();
         node.sources.concat.apply(node.sources, node.children.map(function (child) { return references.get(child.id); })).forEach(function (source) {
@@ -229,7 +229,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       var node = nodes.get(id);
       if (!node || id === activeRoot.id || focusHistory.length >= 12) return;
       focusHistory.push({ root: activeRoot, collapsed: new Set(collapsed), manual: new Set(manualBranches), selected: selected, virtualCount: virtualIds.length, semanticLevel: semanticLevel, zoomIntent: zoomIntent });
-      activeRoot = createFileFocus(node); selected = activeRoot.id;
+      activeRoot = createFileFocus(node); selected = activeRoot.id; previousVisible.clear();
       manualBranches = new Set(); collapsed = new Set();
       walkTree(activeRoot, function (item, depth) { if (depth >= 1 && item.children.length) collapsed.add(item.id); });
       semanticLevel = 1; zoomIntent = 1; draw(); fit(); focusNode(selected, false, false);
@@ -242,7 +242,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       while (virtualIds.length > previous.virtualCount) {
         var id = virtualIds.pop(); nodes.delete(id); parentById.delete(id); depthById.delete(id); references.delete(id);
       }
-      activeRoot = previous.root; collapsed = previous.collapsed; manualBranches = previous.manual;
+      activeRoot = previous.root; collapsed = previous.collapsed; manualBranches = previous.manual; previousVisible.clear();
       selected = previous.selected; semanticLevel = previous.semanticLevel; zoomIntent = previous.zoomIntent;
       draw(); fit(); focusNode(selected, false, false); announce('Returned to ' + activeRoot.label + '.');
     }
@@ -253,10 +253,10 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
       if (level === semanticLevel) return;
       // A deeper zoom on a selected file drills into its actual symbols and
       // dependencies; zooming the project root never fabricates symbol nodes.
-      var selectedNode = nodes.get(selected);
+      var selectedNode = nodes.get(selected), drilled = false;
       if (level >= 3 && selectedNode && selectedNode.kind === 'file' && selected !== activeRoot.id && focusHistory.length < 12) {
         var intent = zoomIntent;
-        focusView(selected);
+        focusView(selected); drilled = true;
         zoomIntent = intent;
       }
       semanticLevel = level;
@@ -267,7 +267,7 @@ export const HTML_MIND_MAP_SCRIPT = String.raw`
         if (depth < level || protectedIds.has(item.id)) collapsed.delete(item.id);
         else collapsed.add(item.id);
       });
-      draw(); updateNavigation(); announce('Detail level ' + level + ' of 5.');
+      draw(); if (drilled) fit(); updateNavigation(); announce('Detail level ' + level + ' of 5.');
     }
 
     function shortLines(label) {

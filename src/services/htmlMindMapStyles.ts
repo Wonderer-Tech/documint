@@ -35,7 +35,7 @@ export const HTML_MIND_MAP_STYLES = String.raw`
   .dm-mm-search-count { min-width: 34px; white-space: nowrap; font-size: 10px; font-variant-numeric: tabular-nums; color: var(--mm-muted); text-align: center; }
   .dm-mm-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; min-width: 0; }
   .dm-mm-workspace { display: grid; grid-template-columns: minmax(0, 1fr) 280px; min-width: 0; }
-  .dm-mm-canvas-wrap { position: relative; min-width: 0; overflow: hidden; height: 548px; background-color: var(--mm-paper); background-image: radial-gradient(var(--mm-dot) .8px, transparent .8px); background-size: 18px 18px; }
+  .dm-mm-canvas-wrap { position: relative; min-width: 0; overflow: hidden; height: clamp(560px, 72vh, 740px); background-color: var(--mm-paper); background-image: radial-gradient(var(--mm-dot) .8px, transparent .8px); background-size: 18px 18px; }
   .dm-mm-canvas { display: block; width: 100%; height: 100%; min-height: 260px; touch-action: none; user-select: none; cursor: grab; }
   .dm-mm-canvas.dm-mm-dragging { cursor: grabbing; }
   .dm-mm-canvas .dm-mm-node { cursor: pointer; outline: none; }
@@ -54,7 +54,7 @@ export const HTML_MIND_MAP_STYLES = String.raw`
   .dm-mindmap .dm-mm-zoom button { border: 0; padding: 3px 10px; min-height: 29px; }
   .dm-mm-zoom span { min-width: 38px; text-align: center; font-size: 10px; font-variant-numeric: tabular-nums; color: var(--mm-muted); }
   .dm-mindmap .dm-mm-canvas-hint { position: absolute; bottom: 10px; left: 15px; right: 12px; color: var(--mm-muted); font-size: 9px; margin: 0; pointer-events: none; }
-  .dm-mm-inspector { padding: 22px 19px; border-left: 1px solid var(--mm-line); min-width: 0; height: 548px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .dm-mm-inspector { padding: 22px 19px; border-left: 1px solid var(--mm-line); min-width: 0; height: clamp(560px, 72vh, 740px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
   .dm-mm-inspector h3 { font-size: 16px; line-height: 1.45; margin: 10px 0 8px; color: var(--mm-ink); letter-spacing: -.02em; overflow-wrap: anywhere; border: 0; padding: 0; }
   .dm-mm-inspector h4 { font-size: 10px; color: var(--mm-muted); letter-spacing: .06em; text-transform: uppercase; margin: 20px 0 9px; padding: 0; border: 0; }
   .dm-mm-inspector p { font-size: 11px; line-height: 1.75; color: var(--mm-muted); margin: 8px 0; overflow-wrap: anywhere; }
