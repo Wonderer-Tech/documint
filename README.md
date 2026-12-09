@@ -6,7 +6,7 @@
 
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 ![VS Code](https://img.shields.io/badge/VS%20Code-%3E%3D1.146.0-blue)
-![Version](https://img.shields.io/badge/version-1.0.11-green)
+![Version](https://img.shields.io/badge/version-1.0.12-green)
 ![Marketplace installs](https://img.shields.io/badge/Marketplace%20installs-700%2B-brightgreen)
 
 Generate searchable **Markdown and HTML documentation** for a workspace, folder, or file. Explore project structure, dependencies, APIs, and source links straight from the report.

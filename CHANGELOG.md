@@ -2,19 +2,23 @@
 
 All notable changes to DocuMint are documented here.
 
-## Unreleased — Interactive Mind Map
+## 1.0.12 — Interactive Project Map (2026-12-09)
 
 ### Added
 
-- Source-grounded Mind Map in Local and AI reports, plus an optional AI concept view using the selected provider.
-- Source, symbol, and dependency inspection; branch expand/collapse; search; keyboard navigation; pan/zoom/fit; fullscreen; offline SVG/PNG export.
-- `documint.mindMapMode` and sidebar control: follow documentation mode, source only, or off.
-- Strict AI reference validation, bounded prompts/maps, cancellation support, source fallback, and a separate revalidated AI cache.
-- Compact Markdown outline and dedicated provider-free Chromium acceptance.
+- Interactive offline Project Map in HTML, with source and symbol inspection, dependency tracing, search, keyboard navigation, fullscreen, and SVG/PNG export.
+- A compact Project Map outline in Markdown and browser acceptance coverage for the interactive report.
 
 ### Changed
 
-- Local output cache compatibility is v30 and includes mind-map visibility; Clear Cache also clears AI mind-map data.
+- Local and AI reports share the same source-backed Project Map, architecture, dependencies, and file navigation. Maps require zero inference requests.
+- AI focuses on explaining file behavior, control flow, and error handling. Static analysis supplies API signatures, imports, exports, and other source facts.
+- AI documentation cache writes are batched and serialized. Changed prompt and output formats invalidate stale cache entries.
+
+### Fixed
+
+- Ollama requests use smaller chunks for code-heavy prompts and disable silent context truncation.
+- File navigation keeps exact source paths when the Project Map is disabled.
 
 ## 1.0.11 — Sidebar review & feedback card
 
