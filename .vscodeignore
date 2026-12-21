@@ -77,3 +77,4 @@ plugins/**
 **/__pycache__/**
 resources/readme/*.svg
 !dist/d2/**
+!dist/parsers/**

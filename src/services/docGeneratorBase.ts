@@ -296,7 +296,7 @@ export class DocGeneratorService {
       if (outputFormat === "html" || outputFormat === "both") {
         const htmlFile = vscode.Uri.joinPath(docsFolder, "documentation.html");
         try {
-          const flows = await buildFlowReport(projectAnalysis, () => !!this.cancellationToken?.isCancellationRequested);
+          const flows = await buildFlowReport(projectAnalysis, () => !!this.cancellationToken?.isCancellationRequested, files);
           this.throwIfCancelled("write");
           const htmlContent = this.convertMarkdownToHtml(
             documentBody,

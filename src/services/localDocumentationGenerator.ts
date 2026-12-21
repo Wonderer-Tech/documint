@@ -135,7 +135,7 @@ export class LocalDocumentationGenerator {
     });
 
     const flows = outputFormat === "markdown" ? undefined :
-      await buildFlowReport(project, () => !!this.cancellationToken?.isCancellationRequested);
+      await buildFlowReport(project, () => !!this.cancellationToken?.isCancellationRequested, files);
     this.throwIfCancelled("format");
     const document = buildLocalDocumentationDocument(
       workspaceFolder.name,

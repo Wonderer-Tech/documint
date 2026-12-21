@@ -1,3 +1,4 @@
+import { languageFiles } from "../languageFixtures";
 import { writeFileSync } from "node:fs";
 import { SourceAnalyzer } from "../../src/analyzer/sourceAnalyzer";
 import { buildFlowReport } from "../../src/services/d2Flows";
@@ -13,9 +14,9 @@ export async function submitForm(form: Form) {
 export function retry() {
   while (pending()) send();
   return done();
-}` }];
+}` }, ...languageFiles];
   const project = new SourceAnalyzer().analyzeProject(files);
-  const flows = await buildFlowReport(project);
+  const flows = await buildFlowReport(project, () => false, files);
   if (flows.partial || !flows.charts.length) throw new Error("D2 layout failed");
   const report = buildLocalDocumentationDocument("Form submission", files, project, { flows });
   writeFileSync("test-results/flows.html", report.html);

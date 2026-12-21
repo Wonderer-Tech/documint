@@ -8,6 +8,7 @@ export interface FlowNode {
 }
 export interface FlowEdge { from: number; to: number; label: string }
 export interface Flow {
+  structure?: boolean;
   title: string;
   nodes: FlowNode[];
   edges: FlowEdge[];

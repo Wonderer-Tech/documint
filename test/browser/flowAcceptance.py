@@ -49,6 +49,22 @@ with sync_playwright() as playwright:
     control("next").click()
     control("choices").get_by_text("No").click()
     expect(control("detail")).to_have_text("Return done()")
+    panel.locator("input").fill("")
+    options = control("picker").locator('optgroup[label="Execution"] option').evaluate_all(
+        "items => items.filter(o => o.text.includes('submit ·')).map(o => o.value)")
+    assert len(options) == 16, options
+    for index in options:
+        control("picker").select_option(index)
+        control("next").click()
+        control("choices").get_by_text("Yes").click()
+        expect(control("next")).to_be_disabled()
+        control("prev").click()
+        control("choices").get_by_text("No").click()
+        expect(control("source")).to_be_visible()
+    panel.locator("input").fill("structure src/form.json")
+    expect(control("mode")).to_contain_text("containment")
+    control("next").click()
+    expect(control("detail")).to_have_text("jobs")
     page.set_viewport_size({"width": 390, "height": 844})
     assert panel.evaluate("el => el.scrollWidth <= el.clientWidth")
     assert not errors, errors

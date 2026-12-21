@@ -1,3 +1,5 @@
+import { analyzeLanguageFlows } from "../analyzer/languageFlows";
+import type { WorkspaceFile } from "../types";
 import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -70,7 +72,7 @@ function* projectCharts(project: ProjectAnalysis): Generator<Flow & { group: str
       const nodes = file.symbols.slice(i, i + 10).map(s => fileNode(file.path, s.name, s.line));
       yield { group: "Symbols", title: file.path + " · " + (i+1) + "–" + (i+nodes.length) + " of " + file.symbols.length, nodes, edges: [] };
     }
-    for (const flow of file.flows ?? []) yield { ...flow, group: "Execution",
+    for (const flow of file.flows ?? []) yield { ...flow, group: flow.structure ? "Structure" : "Execution",
       nodes: flow.nodes.map(n => ({ ...n, path: normalizeProjectPath(n.path) })) };
   }
 }
@@ -94,7 +96,7 @@ async function compileLayout(engine: D2, source: string, flow: Flow): Promise<La
   return { positions, routes };
 }
 
-export async function buildFlowReport(project: ProjectAnalysis, cancelled = () => false): Promise<FlowReport> {
+export async function buildFlowReport(project: ProjectAnalysis, cancelled = () => false, files: WorkspaceFile[] = []): Promise<FlowReport> {
   const report: FlowReport = { charts: [], layouts: [], partial: false };
   const cache = new Map<string, number>();
   let engine: D2 | undefined;
@@ -103,7 +105,9 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
     const runtime: typeof import("@d2lang/d2") = createRequire(__filename)(
       existsSync(bundled) ? bundled : "@d2lang/d2");
     engine = new runtime.D2();
-    for (const chart of projectCharts(project)) {
+    const analysis = await analyzeLanguageFlows(project, files, cancelled);
+    report.partial = analysis.partial;
+    for (const chart of projectCharts(analysis.project)) {
       if (cancelled()) break;
       const source = topology(chart);
       let layout = cache.get(source);

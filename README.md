@@ -49,7 +49,18 @@ Open the generated HTML to explore diagrams before reading the file notes. Choos
 
 Both generation modes compile layouts locally with [D2](https://github.com/d2lang/d2). The standalone HTML embeds the diagram data and playback controls. No model requests, external scripts or D2 installation are needed for diagrams. Source links require the original workspace alongside the report.
 
-Dependency arrows represent resolved imports. Execution diagrams show possible paths through JavaScript and TypeScript functions, including branches, loops, returns and error paths. They do not execute the project. Dynamic calls and complex expressions may be summarized. Each file contributes up to 100 function diagrams. Functions exceeding the 48-node analysis budget link back to source. Other languages use available file, dependency and symbol evidence. The Project Map remains independent.
+Dependency arrows represent resolved imports. Execution diagrams show possible paths through functions, including branches, loops, returns and error paths. They never run the project. Select a diagram in the **Execution** group to explore a routine.
+
+| Source | Explorer coverage |
+| --- | --- |
+| JavaScript, TypeScript, JSX, TSX | Babel function and method flows |
+| Python, Java, C, C++, C#, Go, Rust, PHP, Ruby, Swift, Kotlin, Scala, Shell | Tree-sitter function, method or shell script flows |
+| SQL | Common stored function and procedure bodies, including IF/ELSE and loops |
+| HTML, XML | Embedded JavaScript functions, XSLT templates and functions, document structure |
+| CSS, SCSS | CSS custom functions, SCSS functions and mixins, stylesheet structure |
+| JSON, YAML, Prisma, GraphQL | Structural tours of keys, models, operations and fields |
+
+**Structure** arrows show containment. Declarative documents have no inferred execution order. Grammar support varies by dialect. Dynamic calls, complex expressions, cleanup handlers and unsupported control transfers may be summarized or link to source. The explorer includes up to 100 diagrams per file, with a 48-node budget per routine and a 36-node structure preview. The Project Map remains independent.
 
 ## Project Map
 

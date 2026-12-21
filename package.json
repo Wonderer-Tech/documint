@@ -461,13 +461,25 @@
     "@babel/parser": "^8.1.5",
     "@babel/types": "^8.1.5",
     "@d2lang/d2": "0.5.0",
+    "@lumis-sh/wasm-bash": "0.26.8",
+    "@lumis-sh/wasm-graphql": "0.26.5",
+    "@lumis-sh/wasm-html": "0.26.6",
+    "@lumis-sh/wasm-json": "0.26.7",
+    "@lumis-sh/wasm-prisma": "0.26.5",
+    "@lumis-sh/wasm-scala": "0.26.12",
+    "@lumis-sh/wasm-scss": "0.26.4",
+    "@lumis-sh/wasm-sql": "0.26.8",
+    "@lumis-sh/wasm-xml": "0.26.6",
+    "@lumis-sh/wasm-yaml": "0.26.5",
+    "@repomix/tree-sitter-wasms": "0.1.19",
     "@types/node": "^26.6.11",
     "@types/vscode": "^1.146.0",
     "@vscode/vsce": "^4.1.1",
     "axios": "^1.22.0",
     "esbuild": "^0.28.2",
     "marked": "^18.4.1",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "web-tree-sitter": "0.27.3"
   },
   "overrides": {
     "@vscode/vsce": {

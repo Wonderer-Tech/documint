@@ -16,7 +16,7 @@ export const flowScript = String.raw`
     return el;
   };
   const related = new Map();
-  for (const group of ['Execution','Imports','Symbols']) {
+  for (const group of ['Execution','Structure','Imports','Symbols']) {
     charts.forEach((chart,i) => {
       if (chart.group !== group) return;
       const path = chart.nodes[0].path;
@@ -95,7 +95,7 @@ export const flowScript = String.raw`
     get('open').onclick = () => { search.value = ''; populate(target); };
     const choices = get('choices'), edges = outgoing();
     choices.replaceChildren();
-    if (edges.length > 1) {
+    if (edges.length > 1 && chart.group !== "Structure") {
       choices.append('Choose path');
       for (const option of edges) {
         const button = document.createElement('button');
@@ -149,6 +149,7 @@ export const flowScript = String.raw`
     layout = layouts[chart.layout];
     scene.replaceChildren();
     get('mode').textContent = chart.group === 'Execution' ? 'D2  /  Possible path · static analysis' :
+      chart.group === 'Structure' ? 'D2  /  Structure · arrows show containment' :
       chart.group === 'Symbols' ? 'D2  /  Symbol tour' : 'D2  /  Dependency tour · arrows show imports';
     lines = layout.routes.map((route,i) => {
       const curve = route.length > 3 && (route.length-1)%3 === 0;
@@ -168,7 +169,7 @@ export const flowScript = String.raw`
       svg('title',{},el,node.label+' · '+node.path+':'+node.line);
       svg('rect',{width:184,height:72,rx:14},el);
       const tag = chart.group === 'Execution' ? node.kind : chart.group === 'Architecture' ? 'Module' :
-        chart.group === 'Symbols' ? 'Symbol' : 'File';
+        chart.group === 'Structure' ? 'Element' : chart.group === 'Symbols' ? 'Symbol' : 'File';
       svg('text',{x:92,y:19,class:'df-tag'},el,tag.toUpperCase()+'  /  '+(i+1));
       const label = node.label.length > 38 ? node.label.slice(0,36)+'…' : node.label;
       const rows = label.length > 19 ? [label.slice(0,19),label.slice(19)] : [label];
