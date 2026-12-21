@@ -49,6 +49,8 @@ export interface TodoComment {
 }
 
 export interface FileAnalysis {
+  flows?: import("./sourceFlows").Flow[];
+  declarationsOnly?: boolean;
   path: string;
   language: string;
   imports: SourceImport[];

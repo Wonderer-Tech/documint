@@ -1,3 +1,4 @@
+import { flowFragments } from "./htmlFlows";
 import { randomBytes } from "crypto";
 import { buildHtmlBaseScript } from "./htmlBaseScript";
 import { HTML_BASE_STYLES } from "./htmlBaseStyles";
@@ -25,6 +26,7 @@ export interface HtmlTemplateOptions {
   languages?: string[];
   totalLines?: number;
   logoSrc?: string;
+  flows?: import("./d2Flows").FlowReport;
   localCodeMap?: LocalCodeMapData;
   mindMap?: MindMapData;
   externalAssets?: boolean;
@@ -59,6 +61,7 @@ export function generateHtmlTemplate(options: HtmlTemplateOptions): string {
     options.localCodeMap,
     scriptNonce,
   );
+  const flows = flowFragments(options.flows, scriptNonce);
   const mindMap = renderMindMapFragments(options.mindMap, scriptNonce);
   const {
     highlightThemeLink,
@@ -113,6 +116,7 @@ export function generateHtmlTemplate(options: HtmlTemplateOptions): string {
 ${HTML_BASE_STYLES}
     ${READER_STYLES}
     ${localCodeMap.styles}
+    ${flows.styles}
     ${mindMap.styles}
   </style>
 </head>
@@ -156,7 +160,7 @@ ${HTML_BASE_STYLES}
         <input class="sidebar-filter" id="sidebarFilter" type="search" placeholder="Filter sections..." autocomplete="off" spellcheck="false">
       </div>
       <div class="sidebar-label legacy-hidden">Contents</div>
-      <nav class="toc-nav" id="tocNav">${localCodeMapToc}${mindMap.tocHtml}${options.tocHtml}</nav>
+      <nav class="toc-nav" id="tocNav">${flows.toc}${localCodeMapToc}${mindMap.tocHtml}${options.tocHtml}</nav>
     </div>
   </aside>
 
@@ -164,6 +168,7 @@ ${HTML_BASE_STYLES}
     <header class="client-heading">
       <div class="client-name-highlight">${safeProjectName}</div>
     </header>
+    ${flows.markup}
     <div class="stats-banner">${statsHtml}</div>
     ${localCodeMap.markup}
     ${mindMap.markup}
@@ -192,6 +197,7 @@ ${buildHtmlBaseScript({ highlightThemeDark, highlightThemeLight })}
   </script>
   ${localCodeMap.script}
   ${mindMap.script}
+  ${flows.script}
   <footer class="doc-footer">
     <div class="doc-footer-inner">
       ${footerLogoHtml}

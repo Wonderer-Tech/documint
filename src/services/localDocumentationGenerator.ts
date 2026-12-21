@@ -1,3 +1,4 @@
+import { buildFlowReport } from "./d2Flows";
 import { readProjectInputs } from "./projectInputs";
 import * as vscode from "vscode";
 import { SourceAnalyzer } from "../analyzer/sourceAnalyzer";
@@ -133,11 +134,14 @@ export class LocalDocumentationGenerator {
       message: "Building local project, API, and dependency documentation...",
     });
 
+    const flows = outputFormat === "markdown" ? undefined :
+      await buildFlowReport(project, () => !!this.cancellationToken?.isCancellationRequested);
+    this.throwIfCancelled("format");
     const document = buildLocalDocumentationDocument(
       workspaceFolder.name,
       files,
       project,
-      { ...projectInputs, mindMap },
+      { ...projectInputs, mindMap, flows },
     );
 
     this.throwIfCancelled("write");
@@ -189,7 +193,7 @@ export class LocalDocumentationGenerator {
     await sanitizeGeneratedOutputs(outputPaths);
 
     this.throwIfCancelled("write");
-    await this.writeCacheManifest(docsFolder, cacheKey, outputPaths);
+    if (!flows?.partial) await this.writeCacheManifest(docsFolder, cacheKey, outputPaths);
 
     this.report({
       phase: "complete",

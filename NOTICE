@@ -50,3 +50,6 @@ Used by the development typecheck; not bundled in the extension.
 
 Full license texts for all dependencies can be found in the
 node_modules/<package>/LICENSE (or similar) files.
+
+D2.js (@d2lang/d2 0.5.0), MPL-2.0. Source: https://registry.npmjs.org/@d2lang/d2/-/d2-0.5.0.tgz
+Unmodified Node worker, WebAssembly, license and notices are distributed under dist/d2/.

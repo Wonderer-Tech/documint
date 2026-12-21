@@ -1,3 +1,4 @@
+import { buildFlowReport, type FlowReport } from "./d2Flows";
 import * as vscode from "vscode";
 import { getDocuMintConfiguration } from "../config/configuration";
 import * as crypto from "crypto";
@@ -68,6 +69,8 @@ interface PreparedFileDocumentationTask {
   file: WorkspaceFile;
   context: DocumentationContext;
   cacheKey: string;
+  legacyKey: string;
+  notes?: string[];
   localFacts: string;
   staticOnly?: string;
 }
@@ -80,7 +83,8 @@ const CACHE_CHECKPOINT_BATCHES = 16;
 
 interface DocumentationCacheEntry {
   cacheKey: string;
-  section: string;
+  section?: string;
+  notes?: string[];
   generatedAt: string;
 }
 
@@ -186,7 +190,12 @@ export class DocGeneratorService {
           "Preparing local CPU context: dependency graph, symbols, imports, and prompts...",
       });
 
-      if (providerName === "ollama" || providerName === "lmstudio") {
+      const declarations = new Set(projectAnalysis.files.filter(f => f.declarationsOnly).map(f => f.path));
+      const reasons = files.map((file, id) => declarations.has(file.path)
+        ? "Declarations only; no runtime behavior to explain."
+        : staticOnlyReason({ id, path: file.path, language: file.language,
+            source: file.content, depth: options.depth || "standard" }));
+      if (reasons.some(reason => !reason) && (providerName === "ollama" || providerName === "lmstudio")) {
         this.reportProgress({
           phase: "parsing", currentFile: "", totalFiles: files.length,
           processedFiles: 0, percentage: 9,
@@ -207,7 +216,7 @@ export class DocGeneratorService {
       const sourceModel = buildLocalDocumentationModel(
         workspaceFolder.name, files, projectAnalysis, await readProjectInputs(workspaceFolder),
       );
-      const fileTasks = this.prepareFileDocumentationTasks(files, options, providerName, sourceModel);
+      const fileTasks = this.prepareFileDocumentationTasks(files, options, providerName, sourceModel, reasons);
 
       const docsFolder = vscode.Uri.joinPath(workspaceFolder.uri, DOCUMINT_OUTPUT_DIRECTORY);
       try {
@@ -287,6 +296,8 @@ export class DocGeneratorService {
       if (outputFormat === "html" || outputFormat === "both") {
         const htmlFile = vscode.Uri.joinPath(docsFolder, "documentation.html");
         try {
+          const flows = await buildFlowReport(projectAnalysis, () => !!this.cancellationToken?.isCancellationRequested);
+          this.throwIfCancelled("write");
           const htmlContent = this.convertMarkdownToHtml(
             documentBody,
             workspaceFolder.name,
@@ -294,6 +305,7 @@ export class DocGeneratorService {
             documentationAssets.logoHtmlSrc,
             mindMap,
             sourceModel,
+            flows,
           );
           await vscode.workspace.fs.writeFile(
             htmlFile,
@@ -448,7 +460,13 @@ export class DocGeneratorService {
         continue;
       }
       const cached = documentationCache.entries[task.file.path];
-      if (cached?.cacheKey === task.cacheKey && cached.section.trim()) {
+      if (cached?.cacheKey === task.cacheKey && Array.isArray(cached.notes) &&
+          cached.notes.length && cached.notes.every(note => typeof note === "string" && note.trim())) {
+        // Only the file itself was sent for inference. Refresh dependency facts
+        // from this scan even when another file starts importing this one.
+        sections[task.index] = this.renderHybridFile(task, cached.notes);
+        cachedFiles++;
+      } else if (cached && (cached.cacheKey === task.legacyKey || cached.cacheKey === task.cacheKey) && cached.section?.trim()) {
         sections[task.index] = cached.section;
         cachedFiles++;
       } else {
@@ -546,7 +564,7 @@ export class DocGeneratorService {
             sections[task.index] = section;
             documentationCache.entries[task.file.path] = {
               cacheKey: task.cacheKey,
-              section,
+              ...(task.notes ? { notes: task.notes } : { section }),
               generatedAt: new Date().toISOString(),
             };
           }
@@ -623,6 +641,7 @@ export class DocGeneratorService {
     options: DocGeneratorOptions,
     providerName: string,
     sourceModel: LocalDocumentationModel,
+    reasons: (string | undefined)[],
   ): PreparedFileDocumentationTask[] {
     const rateLimitDelay = this.resolveRateLimitDelay(options);
     const configuredModel =
@@ -639,22 +658,17 @@ export class DocGeneratorService {
         renderLocalFileDocumentationFromModel(localFile).split("\n").slice(1).join("\n").trim();
 
       const depth = options.depth || "standard";
-      const cacheKey = this.createFileCacheKey({
-        file,
-        fileContext: localFacts,
-        providerName,
-        model: configuredModel,
-        depth,
-      });
+      const identity = { file, providerName, model: configuredModel, depth };
+      const cacheKey = this.createFileCacheKey(identity);
+      const legacyKey = this.createFileCacheKey({ ...identity, fileContext: localFacts });
 
       return {
         index,
         file,
         cacheKey,
+        legacyKey,
         localFacts,
-        staticOnly: staticOnlyReason({
-          id: index, path: file.path, language: file.language, source: file.content, depth,
-        }),
+        staticOnly: reasons[index],
         context: {
           code: file.content,
           language: file.language,
@@ -726,6 +740,7 @@ export class DocGeneratorService {
       if (!text) throw new Error("Model did not return a complete semantic section.");
       notes.push(input.startOffset === undefined ? text : "Source offsets " + input.startOffset + "–" + input.endOffset + ": " + text);
     }
+    task.notes = notes;
     return this.renderHybridFile(task, notes);
   }
 
@@ -741,6 +756,7 @@ export class DocGeneratorService {
       this.throwIfCancelled("api", task.file.path);
       const text = notes.get(task.index);
       try {
+        if (text) task.notes = [text];
         sections.set(task.index, text ? this.renderHybridFile(task, [text]) : await this.generateHybridSingle(task));
       } catch (error) {
         this.throwIfCancelled("api", task.file.path);
@@ -982,6 +998,7 @@ export class DocGeneratorService {
     logoHtmlSrc: string | undefined,
     mindMap: ReturnType<typeof buildLocalMindMap> | undefined,
     sourceModel: LocalDocumentationModel,
+    flows?: FlowReport,
   ): string {
     marked.setOptions({ gfm: true, breaks: true });
 
@@ -1100,6 +1117,7 @@ export class DocGeneratorService {
       totalLines: stats.totalLines,
       logoSrc: logoHtmlSrc,
       mindMap,
+      flows,
       localCodeMap: buildLocalCodeMapData(sourceModel),
       externalAssets: false,
     });

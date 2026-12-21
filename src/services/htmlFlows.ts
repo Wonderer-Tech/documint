@@ -1,0 +1,83 @@
+import type { FlowReport } from "./d2Flows";
+import { flowScript } from "./htmlFlowScript";
+
+export function flowFragments(report: FlowReport | undefined, nonce: string) {
+  if (!report?.charts.length) return {
+    toc: "", styles: "", script: "",
+    markup: report?.partial ? "<p>Flow layout unavailable. Explore the source map below.</p>" : "",
+  };
+  const data = JSON.stringify(report).replace(/</g, "\\u003c");
+  return {
+    toc: '<ul><li><a class="toc-link level-1" href="#dm-flows"><span class="toc-text">Flow explorer</span></a></li></ul>',
+    styles,
+    markup: `<section id="dm-flows" aria-label="Flow explorer">
+      <div class="df-row df-head">
+        <strong>Flow explorer</strong>
+        <input type="search" aria-label="Find a diagram" placeholder="Find file or function…">
+        <select aria-label="Diagram" data-df="picker"></select>
+      </div>
+      <div class="df-stage">
+        <svg role="group" aria-label="Interactive source diagram" data-df="canvas">
+          <defs><marker id="df-arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="context-stroke"/></marker></defs>
+          <g data-df="scene"></g>
+        </svg>
+        <div class="df-row df-tools"><button data-df="out" aria-label="Zoom out">−</button><button data-df="fit">Fit</button><button data-df="in" aria-label="Zoom in">+</button></div>
+        <small data-df="mode"></small>
+      </div>
+      <div class="df-row df-controls">
+        <button data-df="play">Play</button><button data-df="prev">Previous</button><button data-df="next">Next</button>
+        <button data-df="reset">Restart</button>
+        <select data-df="speed" aria-label="Playback speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+        <div class="df-row" data-df="choices"></div>
+      </div>
+      <div class="df-row df-info">
+        <div aria-live="polite"><strong data-df="detail"></strong><div data-df="path"></div></div>
+        <button data-df="open">Open flow</button>
+        <a data-df="docs">File notes</a><a data-df="source" target="_blank" rel="noopener">Source ↗</a>
+      </div>
+      ${report.partial ? "<small>Some diagrams were unavailable. See file notes for details.</small>" : ""}
+    </section>`,
+    script: `<script nonce="${nonce}" type="application/json" id="df-data">${data}</script>
+    <script nonce="${nonce}">${flowScript}</script>`,
+  };
+}
+
+const styles = String.raw`
+#dm-flows {border:1px solid var(--jelly-border);border-radius:18px;background:var(--jelly-surface-strong);overflow:hidden;margin:12px 0 28px;color:var(--text-primary);font:13px/1.45 system-ui,sans-serif}
+#dm-flows [hidden] {display:none!important}
+#dm-flows .df-row {display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+#dm-flows .df-head,#dm-flows .df-controls,#dm-flows .df-info {padding:12px 16px}
+#dm-flows .df-head strong {font-size:16px;margin-right:auto}
+#dm-flows :is(button,input,select) {background:var(--bg-secondary);color:inherit;font:inherit;border:1px solid var(--jelly-border);border-radius:8px;padding:7px 10px;cursor:pointer;max-width:100%;min-width:0}
+#dm-flows input {cursor:text;width:165px}
+#dm-flows [data-df=picker] {flex:1 1 240px}
+#dm-flows [data-df=play] {background:#2456cb;color:white;min-width:76px;font-weight:650}
+#dm-flows button:hover:not(:disabled),#dm-flows [data-df=choices] button {border-color:var(--accent)}
+#dm-flows button:disabled {opacity:.48;cursor:default}
+#dm-flows .df-stage {position:relative;background:radial-gradient(circle at 1px 1px,var(--jelly-border) 1px,transparent 1.5px) 0 0/18px 18px,var(--bg-secondary);border-block:1px solid var(--jelly-border)}
+#dm-flows svg {display:block;width:100%;height:clamp(280px,42vh,540px);touch-action:none;cursor:grab}
+#dm-flows .df-tools {position:absolute;right:10px;bottom:10px;gap:3px}
+#dm-flows .df-tools button {padding:4px 10px}
+#dm-flows small {position:absolute;top:9px;left:12px;font-size:11px;color:var(--text-secondary);background:var(--bg-secondary);pointer-events:none}
+#dm-flows > small {position:static;display:block;padding:8px}
+#dm-flows .df-info {border-top:1px solid var(--jelly-border);overflow-wrap:anywhere}
+#dm-flows .df-info>div {flex:1 1 230px;min-width:0}
+#dm-flows [data-df=path] {color:var(--text-secondary);font:12px/1.6 monospace}
+#dm-flows [role=button] {cursor:pointer;outline:none}
+#dm-flows rect {fill:var(--bg-secondary);stroke:var(--jelly-border-accent);stroke-width:1.6}
+#dm-flows text {font:600 14px system-ui;fill:var(--text-primary);text-anchor:middle}
+#dm-flows .df-tag {fill:var(--accent);font:700 10px system-ui;letter-spacing:1px}
+#dm-flows .decision .df-tag {fill:#cc8614}
+#dm-flows .error .df-tag {fill:#ed576c}
+#dm-flows .end .df-tag {fill:#159879}
+#dm-flows :is(.current,:focus,:hover)>rect {stroke:var(--accent);stroke-width:3;fill:color-mix(in srgb,var(--accent) 13%,var(--bg-secondary))}
+#dm-flows .df-edge {fill:none;stroke:var(--text-muted);stroke-width:2;marker-end:url(#df-arrow)}
+#dm-flows .df-trace {fill:none;stroke:transparent;stroke-width:3;pointer-events:none}
+#dm-flows .df-trace.active,#dm-flows .df-trace.travel {stroke:var(--accent);marker-end:url(#df-arrow)}
+#dm-flows .df-trace.travel {stroke-dasharray:1;animation:df-run var(--df-time) ease-out both}
+#dm-flows .playing .current rect {animation:df-focus var(--df-time) ease-in-out}
+#dm-flows .df-label {font-size:12px;paint-order:stroke;stroke:var(--bg-secondary);stroke-width:6px}
+@keyframes df-run {from {stroke-dashoffset:1} to {stroke-dashoffset:0}}
+@keyframes df-focus {50% {stroke-width:5}}
+@media(prefers-reduced-motion:reduce){#dm-flows .df-trace.travel,#dm-flows .playing .current rect {animation:none}}
+`;

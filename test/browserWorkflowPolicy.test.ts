@@ -114,7 +114,7 @@ test("package scripts keep browser fixture and acceptance commands canonical", (
   );
   assert.equal(
     manifest.scripts["test:browser"],
-    "npm run test:browser:fixtures && npm run test:browser:navigation && npm run test:browser:reader && npm run test:browser:mind-map",
+    "npm run test:browser:fixtures && npm run test:browser:navigation && npm run test:browser:reader && npm run test:browser:mind-map && npm run test:browser:flows",
   );
   assert.equal(manifest.scripts["test:browser:mind-map"], "node tools/run-python.mjs test/browser/mindMapAcceptance.py");
 });

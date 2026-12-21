@@ -1,3 +1,4 @@
+import { buildFlowReport } from "../src/services/d2Flows";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -106,6 +107,7 @@ function boundary() {
     "../analyzer/sourceAnalyzer": { SourceAnalyzer },
     "../types": { DocumentationError },
     "../outputDirectory": { DOCUMINT_OUTPUT_DIRECTORY: "documint" },
+    "./d2Flows": { buildFlowReport },
     "./htmlTemplate": { generateHtmlTemplate },
     "./localDocumentationModel": { buildLocalDocumentationModel },
     "./localDocumentationDocument": { buildLocalDocumentationDocument },
@@ -184,7 +186,8 @@ test("AI and Local generate identical visual payloads without map inference, inc
   const legacyCache = outputDirectory + ".documint-mind-map-cache.json";
   runtime.storage.set(legacyCache, Buffer.from("old AI map cache"));
   const paths = await runtime.run();
-  const local = buildLocalDocumentationDocument(workspace.name, files, new SourceAnalyzer().analyzeProject(files));
+  const project = new SourceAnalyzer().analyzeProject(files);
+  const local = buildLocalDocumentationDocument(workspace.name, files, project, { flows: await buildFlowReport(project) });
   const html = runtime.storage.get(paths.html)!.toString("utf8");
   const localMapStorage = new Map([[paths.html, Buffer.from(local.html)]]);
   assert.deepEqual(mapFromHtml(runtime.storage), mapFromHtml(localMapStorage));
@@ -194,6 +197,9 @@ test("AI and Local generate identical visual payloads without map inference, inc
     return JSON.parse(JSON.parse(payload));
   }
   assert.deepEqual(architecturePayload(html), architecturePayload(local.html));
+  const flowData = (value: string) => /id="df-data">(.+?)<\/script>/.exec(value)?.[1];
+  assert.ok(flowData(html));
+  assert.equal(flowData(html), flowData(local.html));
   assert.doesNotMatch(html, /<script[^>]+src="https?:/);
   assert.doesNotMatch(html, /data-mm-view=/);
   assert.match(runtime.storage.get(paths.markdown)!.toString("utf8"), /## Project Map/);
@@ -251,6 +257,7 @@ test(`${providerName} run uses CPU overview, preserves every file, retries only 
   const state = boundary();
   const inputFiles: WorkspaceFile[] = [...files,
     { path: "config.json", language: "json", content: '{"enabled":true}' },
+    { path: "types.ts", language: "typescript", content: 'export interface A {} export type B = A;' },
   ];
   const calls: Array<{ userPrompt: string; maxTokens: number }> = [];
   const progress: string[] = [];
@@ -293,7 +300,7 @@ test(`${providerName} run uses CPU overview, preserves every file, retries only 
   const options = { provider: providerName, model: "test-model", contextWindow: 16384, mindMapMode: "off", outputFormat: "both" };
   const paths = await generator.generateDocumentation(workspace, options);
   assert.equal(calls.length, 2);
-  assert.doesNotMatch(calls.map(call => call.userPrompt).join("\n"), /config\.json|VERIFIED CONTEXT/);
+  assert.doesNotMatch(calls.map(call => call.userPrompt).join("\n"), /config\.json|types\.ts|VERIFIED CONTEXT/);
   assert.equal([...calls[1].userPrompt.matchAll(/^FILE (\d+):/gm)].length, 1);
   const markdown = state.storage.get(paths.markdown)!.toString("utf8");
   for (const file of inputFiles) assert.ok(markdown.includes("# " + file.path), file.path);
@@ -304,6 +311,13 @@ test(`${providerName} run uses CPU overview, preserves every file, retries only 
   assert.ok(progress.some(message => message.includes("CPU (no AI request)")));
   await generator.generateDocumentation(workspace, options);
   assert.equal(calls.length, 2, "same source and runtime must reuse semantic cache");
+  inputFiles.push({ path: "consumer.ts", language: "typescript",
+    content: 'import type { store } from "./src/lib/store"; export type Store = typeof store;' });
+  await generator.generateDocumentation(workspace, options);
+  assert.equal(calls.length, 2, "new type-only dependent must only refresh local facts");
+  const refreshed = state.storage.get(paths.markdown)!.toString("utf8");
+  assert.ok(refreshed.split("consumer.ts").length > 2);
+  assert.match(refreshed, /AI semantic analysis/);
 });
 }
 

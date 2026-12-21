@@ -43,6 +43,14 @@ Generate searchable **Markdown and HTML documentation** for a workspace, folder,
 
 AI providers include OpenAI, Anthropic, OpenRouter, DeepSeek, Ollama, LM Studio, and custom endpoints. Ollama and LM Studio use local runtimes without an API key. Cloud providers receive source needed for analysis, subject to the extension’s consent flow.
 
+## Flow explorer
+
+Open the generated HTML to explore diagrams before reading the file notes. Choose a module, file, import graph or function. **Play** follows the selected view. At a decision, pick a branch to continue. Use **Previous**, **Next**, **Restart**, speed, drag, zoom and **Fit** to explore. Select a node for its source location and file notes.
+
+Both generation modes compile layouts locally with [D2](https://github.com/d2lang/d2). The standalone HTML embeds the diagram data and playback controls. No model requests, external scripts or D2 installation are needed for diagrams. Source links require the original workspace alongside the report.
+
+Dependency arrows represent resolved imports. Execution diagrams show possible paths through JavaScript and TypeScript functions, including branches, loops, returns and error paths. They do not execute the project. Dynamic calls and complex expressions may be summarized. Each file contributes up to 100 function diagrams. Functions exceeding the 48-node analysis budget link back to source. Other languages use available file, dependency and symbol evidence. The Project Map remains independent.
+
 ## Project Map
 
 The offline Project Map uses the same source analysis in both modes and makes zero inference requests. Explore modules and files, inspect symbols and source links, trace dependencies, and export the tree as SVG or PNG. The HTML report also includes **Big Picture**, runtime flow, dependency reach, and suggested starting files.

@@ -25,6 +25,7 @@ export interface LocalDocumentationDocument {
 }
 
 export interface LocalDocumentationDocumentOptions {
+  flows?: import("./d2Flows").FlowReport;
   mindMap?: boolean;
   readme?: string;
   makefile?: string;
@@ -97,6 +98,7 @@ export function buildLocalDocumentationDocument(
       generationDate,
       languages,
       totalLines,
+      flows: options.flows,
       localCodeMap: buildLocalCodeMapData(model),
       mindMap,
       externalAssets: false,

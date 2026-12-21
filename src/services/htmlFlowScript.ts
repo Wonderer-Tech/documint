@@ -1,0 +1,227 @@
+// Runs inside the offline HTML report. No eval, worker or external assets.
+export const flowScript = String.raw`
+(() => {
+  const root = document.getElementById('dm-flows');
+  const {charts, layouts} = JSON.parse(document.getElementById('df-data').textContent);
+  const get = key => root.querySelector('[data-df="' + key + '"]');
+  const picker = get('picker'), canvas = get('canvas'), scene = get('scene');
+  const search = root.querySelector('input');
+  const headings = new Map(Array.from(document.querySelectorAll('main [data-documint-file-path][id]'),
+    h => [h.dataset.documintFilePath, h.id]));
+  const svg = (name, attrs, parent, label) => {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', name);
+    for (const [key,value] of Object.entries(attrs)) el.setAttribute(key, value);
+    if (label !== undefined) el.textContent = label;
+    parent.appendChild(el);
+    return el;
+  };
+  const related = new Map();
+  for (const group of ['Execution','Imports','Symbols']) {
+    charts.forEach((chart,i) => {
+      if (chart.group !== group) return;
+      const path = chart.nodes[0].path;
+      if (!related.has(path)) related.set(path, []);
+      related.get(path).push(i);
+    });
+  }
+  let chart, layout, current, history, nodes, lines, timer, drag;
+  let scale = 1, x = 0, y = 0;
+  function position() {
+    scene.setAttribute('transform', 'translate(' + x + ' ' + y + ') scale(' + scale + ')');
+  }
+  function fit() {
+    const b = scene.getBBox();
+    if (!b.width || !b.height || canvas.clientWidth <= 36 || canvas.clientHeight <= 90) return;
+    scale = Math.min(1.25,(canvas.clientWidth-36)/b.width,(canvas.clientHeight-90)/b.height);
+    x = canvas.clientWidth/2 - scale*(b.x+b.width/2);
+    y = canvas.clientHeight/2 - scale*(b.y+b.height/2);
+    position();
+  }
+  function zoom(by) {
+    const next = Math.min(3,Math.max(.04,scale*by));
+    x = canvas.clientWidth/2 + (x-canvas.clientWidth/2)*next/scale;
+    y = canvas.clientHeight/2 + (y-canvas.clientHeight/2)*next/scale;
+    scale = next;
+    position();
+  }
+  get('fit').onclick = fit;
+  get('in').onclick = () => zoom(1.3);
+  get('out').onclick = () => zoom(1/1.3);
+  canvas.onpointerdown = event => {
+    if (event.target.closest('[role=button]')) return;
+    canvas.setPointerCapture(event.pointerId);
+    drag = [event.clientX-x,event.clientY-y];
+  };
+  canvas.onpointermove = event => {
+    if (!drag) return;
+    x = event.clientX-drag[0]; y = event.clientY-drag[1]; position();
+  };
+  canvas.onlostpointercapture = () => { drag = null; };
+  new ResizeObserver(fit).observe(canvas);
+
+  function pause() {
+    clearTimeout(timer); timer = undefined;
+    scene.classList.remove('playing');
+    lines?.forEach(line => line.classList.remove('travel'));
+    get('play').textContent = 'Play';
+  }
+  function outgoing() {
+    return chart.edges.filter(edge => edge.from === current);
+  }
+  function show(id, edge, center = true) {
+    current = id;
+    nodes.forEach((el,i) => {
+      el.classList.toggle('current', i === id);
+      el.setAttribute('aria-pressed', String(i === id));
+    });
+    lines.forEach((line,i) => line.classList.toggle('active', chart.edges[i] === edge));
+    const node = chart.nodes[id], pos = layout.positions[id];
+    if (center && (scale < .72 || x+pos.x*scale < 10 || y+pos.y*scale < 30 ||
+        x+(pos.x+184)*scale > canvas.clientWidth-10 || y+(pos.y+72)*scale > canvas.clientHeight-45)) {
+      scale = Math.max(.92,scale);
+      x = canvas.clientWidth/2-(pos.x+92)*scale;
+      y = canvas.clientHeight/2-(pos.y+36)*scale;
+      position();
+    }
+    const path = node.path.replace(/\\/g,'/');
+    get('detail').textContent = node.label;
+    get('path').textContent = path + ':' + node.line;
+    get('source').hidden = path.split('/').includes('..');
+    get('source').href = '../' + path.split('/').map(encodeURIComponent).join('/') + '#L' + node.line;
+    get('docs').hidden = !headings.has(path);
+    get('docs').href = '#' + headings.get(path);
+    const target = related.get(path)?.find(i => charts[i] !== chart) ?? -1;
+    get('open').hidden = target < 0 || chart.group === 'Execution';
+    get('open').onclick = () => { search.value = ''; populate(target); };
+    const choices = get('choices'), edges = outgoing();
+    choices.replaceChildren();
+    if (edges.length > 1) {
+      choices.append('Choose path');
+      for (const option of edges) {
+        const button = document.createElement('button');
+        button.textContent = option.label || chart.nodes[option.to].label;
+        button.title = chart.nodes[option.to].label;
+        button.onclick = () => step(option);
+        choices.append(button);
+      }
+    }
+    get('prev').disabled = !history.length;
+    get('next').disabled = chart.group === 'Execution' ? edges.length !== 1 : current === nodes.length - 1;
+    get('play').disabled = nodes.length === 1 || (chart.group === 'Execution' && edges.length > 1);
+  }
+  function step(edge) {
+    const edges = outgoing();
+    const target = edge || (chart.group === 'Execution' ? edges[0] : edges.find(e => e.to === current+1));
+    const next = target ? target.to : current+1;
+    const loop = history.some(h => h.id === next) || next === current;
+    history.push({id:current, edge:target});
+    show(next,target);
+    if (loop || get('next').disabled) pause();
+  }
+  function schedule() {
+    clearTimeout(timer);
+    const route = outgoing().find(e => chart.group === 'Execution' || e.to === current+1);
+    lines.forEach((line,i) => line.classList.toggle('travel',chart.edges[i] === route));
+    scene.style.setProperty('--df-time', (1250 / Number(get('speed').value))+'ms');
+    timer = setTimeout(() => {
+      step();
+      if (timer !== undefined) schedule();
+    }, 1450 / Number(get('speed').value));
+  }
+  function reset() { pause(); history = []; fit(); show(0,null,false); }
+  get('reset').onclick = reset;
+  get('prev').onclick = () => { pause(); show(history.pop().id,history.at(-1)?.edge); };
+  get('next').onclick = () => { pause(); step(); };
+  get('speed').onchange = () => { if (timer !== undefined) schedule(); };
+  get('play').onclick = () => {
+    if (timer !== undefined) return pause();
+    if (get('next').disabled) reset();
+    if (get('next').disabled) return;
+    show(current, history.at(-1)?.edge);
+    scene.classList.add('playing');
+    get('play').textContent = 'Pause';
+    schedule();
+  };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+  function draw() {
+    pause();
+    chart = charts[Number(picker.value)];
+    layout = layouts[chart.layout];
+    scene.replaceChildren();
+    get('mode').textContent = chart.group === 'Execution' ? 'D2  /  Possible path · static analysis' :
+      chart.group === 'Symbols' ? 'D2  /  Symbol tour' : 'D2  /  Dependency tour · arrows show imports';
+    lines = layout.routes.map((route,i) => {
+      const curve = route.length > 3 && (route.length-1)%3 === 0;
+      const d = route.map((p,j) => (!j ? 'M' : curve ? (j === 1 ? 'C' : '') : 'L') + p.x + ' ' + p.y).join(' ');
+      svg('path',{d,class:'df-edge'},scene);
+      const line = svg('path',{d,class:'df-trace',pathLength:1},scene);
+      if (chart.edges[i].label) {
+        const mid = line.getPointAtLength(line.getTotalLength()/2);
+        svg('text',{x:mid.x,y:mid.y-5,class:'df-label'},scene,chart.edges[i].label);
+      }
+      return line;
+    });
+    nodes = chart.nodes.map((node,i) => {
+      const {x,y} = layout.positions[i];
+      const el = svg('g',{transform:'translate('+x+' '+y+')',class:node.kind,role:'button',
+        tabindex:0,'aria-label':node.label},scene);
+      svg('title',{},el,node.label+' · '+node.path+':'+node.line);
+      svg('rect',{width:184,height:72,rx:14},el);
+      const tag = chart.group === 'Execution' ? node.kind : chart.group === 'Architecture' ? 'Module' :
+        chart.group === 'Symbols' ? 'Symbol' : 'File';
+      svg('text',{x:92,y:19,class:'df-tag'},el,tag.toUpperCase()+'  /  '+(i+1));
+      const label = node.label.length > 38 ? node.label.slice(0,36)+'…' : node.label;
+      const rows = label.length > 19 ? [label.slice(0,19),label.slice(19)] : [label];
+      rows.forEach((row,k) => {
+        const text = svg('text',{x:92,y:(rows.length===1?47:40)+k*18},el,row);
+        if (text.getComputedTextLength()>164) {
+          text.setAttribute('textLength','164'); text.setAttribute('lengthAdjust','spacingAndGlyphs');
+        }
+      });
+      el.onclick = () => { pause(); history = []; show(i); };
+      el.onkeydown = event => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); el.onclick(); }
+      };
+      return el;
+    });
+    reset();
+  }
+  function populate(index) {
+    const term = search.value.toLowerCase().trim();
+    const groups = new Map();
+    picker.replaceChildren();
+    charts.forEach((c,i) => {
+      if (!(c.group+' '+c.title).toLowerCase().includes(term) &&
+          !c.nodes.some(n => n.path.toLowerCase().includes(term))) return;
+      if (!groups.has(c.group)) {
+        const group = document.createElement('optgroup');
+        group.label = c.group; groups.set(c.group,group); picker.append(group);
+      }
+      groups.get(c.group).append(new Option(c.title,String(i)));
+    });
+    picker.disabled = !groups.size;
+    root.querySelectorAll('.df-stage,.df-controls,.df-info').forEach(el => el.hidden = !groups.size);
+    if (!groups.size) { pause(); picker.append(new Option('No matching diagrams')); return; }
+    if (index >= 0) picker.value = String(index);
+    draw();
+  }
+  picker.onchange = draw;
+  search.oninput = () => populate(-1);
+  for (const [path, id] of headings) {
+    if (!related.has(path)) continue;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'reader-button';
+    button.textContent = 'View diagrams · ' + related.get(path).length;
+    button.onclick = () => {
+      search.value = path;
+      populate(related.get(path)[0]);
+      root.scrollIntoView({block:'start'});
+      picker.focus({preventScroll:true});
+    };
+    document.getElementById(id).after(button);
+  }
+  const initial = charts.findIndex(c => c.edges.length > 0);
+  populate(initial >= 0 ? initial : Math.max(0,charts.findIndex(c => c.group === 'Symbols')));
+})();
+`;

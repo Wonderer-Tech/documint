@@ -1,3 +1,4 @@
+import { functionFlow, type Flow } from "./sourceFlows";
 import { parse, type ParserOptions } from "@babel/parser";
 import type * as t from "@babel/types";
 import type { WorkspaceFile } from "../types";
@@ -27,6 +28,7 @@ export function analyzeJavaScriptLikeFile(file: WorkspaceFile): FileAnalysis {
   const symbols: SourceSymbol[] = [];
   const environment = new Set<string>();
 
+  const flows: Flow[] = [];
   if (parsed) {
     const explicitExportNames = collectExplicitExportNames(parsed.program);
     for (const statement of parsed.program.body) {
@@ -34,7 +36,11 @@ export function analyzeJavaScriptLikeFile(file: WorkspaceFile): FileAnalysis {
       collectExplicitExportSymbols(statement, file.content, symbols);
       collectTopLevelSymbols(statement, file.content, symbols, explicitExportNames);
     }
-    visitNodes(parsed.program, (node) => {
+    visitNodes(parsed.program, (node, parent) => {
+      if (flows.length < 100) {
+        const flow = functionFlow(node, parent, file.path);
+        if (flow) flows.push(flow);
+      }
       collectDynamicImport(node, imports);
       collectEnvironmentReference(node, environment);
     });
@@ -42,6 +48,16 @@ export function analyzeJavaScriptLikeFile(file: WorkspaceFile): FileAnalysis {
 
   const uniqueFileSymbols = uniqueSymbols(symbols);
   return {
+    ...(flows.length ? { flows } : {}),
+    ...(parsed && parsed.end === file.content.length && !(parsed as t.File & { errors?: unknown[] }).errors?.length &&
+      !parsed.program.directives.length && parsed.program.body.every(statement => {
+        if (statement.type === "ImportDeclaration") return statement.importKind === "type";
+        if (statement.type === "ExportAllDeclaration") return statement.exportKind === "type";
+        if (statement.type === "ExportNamedDeclaration" && statement.exportKind === "type") return true;
+        const decl = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement;
+        return decl?.type === "TSTypeAliasDeclaration" || decl?.type === "TSInterfaceDeclaration" ||
+          decl?.type === "TSDeclareFunction" || decl?.type === "EmptyStatement";
+      }) ? { declarationsOnly: true } : {}),
     path: file.path,
     language: file.language,
     imports: uniqueImports(imports.sort((a, b) => a.line - b.line)),
@@ -190,11 +206,11 @@ const NON_CHILD_KEYS = new Set([
   "comments", "tokens", "errors",
 ]);
 
-function visitNodes(root: t.Node, visit: (node: t.Node) => void): void {
-  const stack = [root];
+function visitNodes(root: t.Node, visit: (node: t.Node, parent?: t.Node) => void): void {
+  const stack: { node: t.Node; parent?: t.Node }[] = [{ node: root }];
   while (stack.length > 0) {
-    const node = stack.pop()!;
-    visit(node);
+    const { node, parent } = stack.pop()!;
+    visit(node, parent);
     const children: t.Node[] = [];
     for (const [key, value] of Object.entries(node)) {
       if (NON_CHILD_KEYS.has(key)) continue;
@@ -204,7 +220,7 @@ function visitNodes(root: t.Node, visit: (node: t.Node) => void): void {
         children.push(value);
       }
     }
-    for (let index = children.length - 1; index >= 0; index--) stack.push(children[index]);
+    for (let index = children.length - 1; index >= 0; index--) stack.push({ node: children[index], parent: node });
   }
 }
 
