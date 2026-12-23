@@ -1,3 +1,4 @@
+import { resolveCallGraph } from "./jsCallGraph";
 import * as path from "path";
 import type { WorkspaceFile } from "../types";
 import {
@@ -99,6 +100,7 @@ export class SourceAnalyzer extends BaseSourceAnalyzer {
       }
     }
 
+    project.callGraph = resolveCallGraph(project);
     return project;
   }
 }

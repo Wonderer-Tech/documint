@@ -49,6 +49,7 @@ export interface TodoComment {
 }
 
 export interface FileAnalysis {
+  callFacts?: import("./jsCallGraph").CallFacts;
   flows?: import("./sourceFlows").Flow[];
   declarationsOnly?: boolean;
   path: string;
@@ -61,6 +62,7 @@ export interface FileAnalysis {
 }
 
 export interface ProjectAnalysis {
+  callGraph?: import("./jsCallGraph").CallGraph;
   files: FileAnalysis[];
   entryPoints: string[];
   externalDependencies: string[];

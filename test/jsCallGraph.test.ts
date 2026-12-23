@@ -1,0 +1,153 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { SourceAnalyzer } from "../src/analyzer/sourceAnalyzer";
+import { callGraphCharts } from "../src/services/callGraphCharts";
+
+const analyze = (sources: Record<string, string>) => new SourceAnalyzer().analyzeProject(
+  Object.entries(sources).map(([path, content]) => ({ path, content, language: "typescript" }))).callGraph!;
+const names = (graph: ReturnType<typeof analyze>) => {
+  const map = new Map(graph.functions.map(f => [f.id, f.path + ":" + f.name]));
+  return graph.edges.map(e => [map.get(e.from), map.get(e.to), e.sites.length]);
+};
+
+test("cross-file calls resolve named/default/namespace imports, aliases, re-exports and TS emitted extensions", () => {
+  const graph = analyze({
+    "src/core.ts": "export function work() {}\nexport default function main() { work(); }",
+    "src/barrel.ts": 'export {default as entry} from "./core.js"; export * from "./core";',
+    "src/app.ts": 'import {work as task, entry} from "./barrel"; import * as api from "./core"; import main from "./core";\nconst alias = task;\nfunction run() { alias(); task(); entry(); api.work(); api["default"](); main(); }\nrun();',
+  });
+  assert.deepEqual(names(graph), [
+    ["src/core.ts:main", "src/core.ts:work", 1],
+    ["src/app.ts:run", "src/core.ts:work", 3],
+    ["src/app.ts:run", "src/core.ts:main", 3],
+    ["src/app.ts:(module)", "src/app.ts:run", 1],
+  ]);
+  assert.equal(graph.unresolved, 0);
+  assert.deepEqual(graph.edges[1].sites.map(s => s.line), [3, 3, 3]);
+  assert.equal(new Set(graph.edges[1].sites.map(s => s.column)).size, 3);
+});
+
+test("shadowed parameters, catch, blocks, destructuring and var hoisting do not resolve outer functions", () => {
+  const graph = analyze({ "app.ts": `
+    function task() {}
+    function param(task: () => void) { task(); }
+    function block() { { task(); const task = unknown; } task(); }
+    function destructure({task}: any) { task(); }
+    function caught() { try {} catch (task) { task(); } }
+    function hoisted() { task(); if (true) { var task = unknown; } }
+    function nested() { function task() {} task(); }
+    function loop() { for (let task of items) task(); task(); }
+    function defaults(cb = task()) { var task = unknown; }
+    function switcher() { switch (task()) { case 1: const task = unknown; task(); } }
+  ` });
+  assert.deepEqual(names(graph), [
+    ["app.ts:block", "app.ts:task", 1],
+    ["app.ts:nested", "app.ts:task", 1],
+    ["app.ts:loop", "app.ts:task", 1],
+    ["app.ts:defaults", "app.ts:task", 1],
+    ["app.ts:switcher", "app.ts:task", 1],
+  ]);
+  const nested = graph.edges[1];
+  assert.equal(graph.functions.find(f => f.id === nested.to)?.line, 8);
+  assert.equal(graph.unresolved, 7);
+});
+
+test("only stable bindings resolve; unknown calls, dynamic members and external modules stay unresolved", () => {
+  const graph = analyze({
+    "util.ts": "export const fn = () => {};",
+    "app.ts": `import * as api from "./util";
+      import {fn as external} from "pkg";
+      function changed() {}
+      changed = other;
+      let mutable = api.fn;
+      const stable = api.fn;
+      const indirect = { fn: stable };
+      function run() { changed(); mutable(); external(); api[key](); indirect.fn(); stable?.(); unknown(); }
+    `,
+  });
+  assert.deepEqual(names(graph), [["app.ts:run", "util.ts:fn", 1]]);
+  assert.equal(graph.unresolved, 6);
+});
+
+test("nested recursion, anonymous callbacks and direct IIFEs retain separate caller identities", () => {
+  const graph = analyze({ "app.ts": `
+    function target() {}
+    const outer = function self() { self(); [1].map(() => target()); (() => target())(); };
+    outer();
+  ` });
+  const outer = graph.functions.find(f => f.name === "outer")!;
+  assert.ok(graph.edges.some(e => e.from === outer.id && e.to === outer.id));
+  const anonymous = graph.functions.filter(f => f.name === "(anonymous)");
+  assert.equal(anonymous.length, 2);
+  const target = graph.functions.find(f => f.name === "target")!;
+  assert.ok(anonymous.every(f => graph.edges.some(e => e.from === f.id && e.to === target.id)));
+  assert.ok(graph.edges.some(e => e.from === outer.id && e.to === anonymous[1].id));
+  assert.equal(graph.unresolved, 1);
+});
+
+test("ambiguous stars, unknown stars, type-only imports, duplicate module candidates and broken files are not guessed", () => {
+  const graph = analyze({
+    "a.ts": "export function fn() {}",
+    "b.ts": "export function fn() {}",
+    "barrel.ts": 'export * from "./a"; export * from "./b";',
+    "unknown.ts": 'export * from "./a"; export * from "external";',
+    "duplicate.ts": "export function fn() {}",
+    "duplicate.js": "export function fn() {}",
+    "broken.ts": 'export function fn() {}\nconst broken = "',
+    "app.ts": `import {fn as ambiguous} from "./barrel"; import {fn as unknown} from "./unknown";
+      import type {fn as typed} from "./a"; import {fn as dup} from "./duplicate"; import {fn as broken} from "./broken";
+      function run() { ambiguous(); unknown(); typed(); dup(); broken(); }
+    `,
+  });
+  assert.equal(graph.edges.length, 0);
+  assert.equal(graph.unresolved, 5);
+});
+
+test("overload implementations, class method callers, assignment patterns and direct eval remain conservative", () => {
+  const graph = analyze({
+    "app.ts": `function work(x: string): void;
+      function work(x: unknown) {}
+      class Runner { method() { work("x"); } }
+      function changed() {}
+      ({changed} = input);
+      function run() { changed(); }
+    `,
+    "eval.ts": "function work() {} function run() { eval(code); work(); }",
+  });
+  assert.deepEqual(names(graph), [["app.ts:method", "app.ts:work", 1]]);
+  assert.equal(graph.unresolved, 3);
+});
+
+test("call charts paginate without losing incoming or outgoing edges, and retain call site evidence", () => {
+  const graph = analyze({ "app.ts": "function focus() {}\n" +
+    Array.from({ length: 25 }, (_, i) => "function caller" + i + "() { focus(); }").join("\n") });
+  const charts = [...callGraphCharts(graph)];
+  const focus = charts.filter(c => c.nodes[0].label === "focus");
+  assert.deepEqual(focus.map(c => c.edges.length), [12, 12, 1]);
+  assert.ok(focus.every(c => c.edges.every(e => e.to === 0 && e.callSites?.length === 1)));
+  assert.equal(charts.length, 28);
+});
+
+test("conditional sloppy block function declarations do not falsely resolve outer calls", () => {
+  const graph = analyze({ "app.js": "function work() {} if (flag) { function work() {} work(); } work();" });
+  assert.equal(graph.edges.length, 1);
+  assert.equal(graph.unresolved, 1);
+  assert.notEqual(graph.edges[0].to, graph.functions.find(f => f.name === "work")?.id);
+});
+
+test("distinct star export bindings are not unified merely because they alias the same function", () => {
+  const graph = analyze({
+    "core.ts": "export function fn() {}",
+    "a.ts": 'import {fn} from "./core"; export const work = fn;',
+    "b.ts": 'import {fn} from "./core"; export const work = fn;',
+    "barrel.ts": 'export * from "./a"; export * from "./b";',
+    "app.ts": 'import {work} from "./barrel"; work();',
+  });
+  assert.equal(graph.edges.length, 0);
+  assert.equal(graph.unresolved, 1);
+});
+
+test("instance field initializers have their own caller context, separate from module evaluation", () => {
+  const graph = analyze({ "app.ts": "function work() {} class C { field = work(); static staticField = work(); }" });
+  assert.deepEqual(names(graph), [["app.ts:field", "app.ts:work", 1], ["app.ts:(module)", "app.ts:work", 1]]);
+});

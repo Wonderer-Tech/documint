@@ -64,6 +64,8 @@ Dependency arrows represent resolved imports. Execution diagrams show possible p
 
 Circular import components appear in the Flow explorer’s **Cycles** group. Each arrow is a resolved source import; large components are split into edge pages without inventing an execution order. A self-import is included when resolved by the analyzer.
 
+The **Calls** group shows scope-aware JS/TS static caller → callee relationships, including nested functions, immutable aliases, relative named/default/namespace imports and explicit or unambiguous star re-exports. Select a function to inspect callers, callees and source call sites; explore a neighboring function to follow cross-file relationships. These are possible static calls, not a runtime trace. Dynamic dispatch, CommonJS require, external packages, ambiguous module paths, mutable bindings and incomplete syntax are conservatively omitted; no additional AI requests are made.
+
 ## Project Map
 
 The offline Project Map uses the same source analysis in both modes and makes zero inference requests. Explore modules and files, inspect symbols and source links, trace dependencies, and export the tree as SVG or PNG. The HTML report also includes **Big Picture**, runtime flow, dependency reach, and suggested starting files.

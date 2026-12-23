@@ -65,3 +65,19 @@ test("D2 cycle charts contain only edges within a circular component", async () 
   assert.deepEqual(cycles[0].nodes.map(node => node.path), ["a.ts", "b.ts"]);
   assert.deepEqual(cycles[0].edges.map(edge => [edge.from, edge.to]), [[0, 1], [1, 0]]);
 });
+
+test("D2 resolves cross-file call charts and recursion with directional caller/callee evidence", async () => {
+  const project = new SourceAnalyzer().analyzeProject([
+    { path: "src/app.ts", language: "typescript", content: 'import {work} from "./util";\nfunction run() {work(); work();}' },
+    { path: "src/util.ts", language: "typescript", content: "export function work() {work();}" },
+  ]);
+  const report = await buildFlowReport(project);
+  const charts = report.charts.filter(c => c.group === "Calls");
+  assert.equal(report.partial, false);
+  assert.equal(charts.length, 2);
+  const run = charts.find(c => c.nodes[0].label === "run")!;
+  assert.deepEqual(run.nodes.map(n => n.path), ["src/app.ts", "src/util.ts"]);
+  assert.deepEqual(run.edges[0].callSites, [{ line: 2, column: 17 }, { line: 2, column: 25 }]);
+  assert.ok(charts.every(c => report.layouts[c.layout].routes.length === c.edges.length));
+  assert.ok(charts.some(c => c.edges.some(e => e.from === e.to)));
+});

@@ -15,13 +15,16 @@ export const flowScript = String.raw`
     parent.appendChild(el);
     return el;
   };
-  const related = new Map();
-  for (const group of ['Execution','Structure','Imports','Symbols']) {
+  const related = new Map(), callFocus = new Map();
+  for (const group of ['Execution','Calls','Structure','Imports','Symbols']) {
     charts.forEach((chart,i) => {
       if (chart.group !== group) return;
-      const path = chart.nodes[0].path;
-      if (!related.has(path)) related.set(path, []);
-      related.get(path).push(i);
+      if (group === 'Calls' && !callFocus.has(chart.nodes[0].callId)) callFocus.set(chart.nodes[0].callId, i);
+      const paths = group === 'Calls' ? new Set(chart.nodes.map(node => node.path)) : [chart.nodes[0].path];
+      for (const path of paths) {
+        if (!related.has(path)) related.set(path, []);
+        related.get(path).push(i);
+      }
     });
   }
   let chart, layout, current, history, nodes, lines, timer, drag;
@@ -90,12 +93,35 @@ export const flowScript = String.raw`
     get('source').href = '../' + path.split('/').map(encodeURIComponent).join('/') + '#L' + node.line;
     get('docs').hidden = !headings.has(path);
     get('docs').href = '#' + headings.get(path);
-    const target = related.get(path)?.find(i => charts[i] !== chart) ?? -1;
-    get('open').hidden = target < 0 || chart.group === 'Execution';
+    const target = chart.group === 'Calls' ? (callFocus.get(node.callId) ?? -1) :
+      (related.get(path)?.find(i => charts[i] !== chart) ?? -1);
+    get('open').textContent = chart.group === 'Calls' ? 'Explore calls' : 'Open flow';
+    get('open').hidden = target < 0 || charts[target] === chart || chart.group === 'Execution';
     get('open').onclick = () => { search.value = ''; populate(target); };
     const choices = get('choices'), edges = outgoing();
     choices.replaceChildren();
-    if (edges.length > 1 && chart.group !== "Structure" && chart.group !== "Cycles") {
+    if (chart.group === 'Calls') {
+      const incident = chart.edges.filter(e => e.from === id || e.to === id);
+      for (const option of incident) {
+        const outgoing = option.from === id;
+        const peer = chart.nodes[outgoing ? option.to : option.from];
+        const button = document.createElement('button');
+        button.textContent = (outgoing ? 'Calls: ' : 'Called by: ') + peer.label;
+        button.title = option.callSites.length + ' source call site(s)';
+        button.onclick = () => { pause(); history.push({id:current,edge:option}); show(outgoing ? option.to : option.from,option); };
+        choices.append(button);
+        const caller = chart.nodes[option.from];
+        for (const site of option.callSites.slice(0, 5)) {
+          const link = document.createElement('a');
+          link.textContent = 'L' + site.line + ':' + site.column;
+          link.target = '_blank'; link.rel = 'noopener';
+          link.title = caller.path + ':' + site.line + ':' + site.column;
+          link.href = '../' + caller.path.split('/').map(encodeURIComponent).join('/') + '#L' + site.line;
+          if (!caller.path.split('/').includes('..')) choices.append(link);
+        }
+        if (option.callSites.length > 5) choices.append('+' + (option.callSites.length - 5) + ' more call sites');
+      }
+    } else if (edges.length > 1 && chart.group !== "Structure" && chart.group !== "Cycles") {
       choices.append('Choose path');
       for (const option of edges) {
         const button = document.createElement('button');
@@ -106,8 +132,8 @@ export const flowScript = String.raw`
       }
     }
     get('prev').disabled = !history.length;
-    get('next').disabled = chart.group === 'Execution' ? edges.length !== 1 : current === nodes.length - 1;
-    get('play').disabled = nodes.length === 1 || (chart.group === 'Execution' && edges.length > 1);
+    get('next').disabled = chart.group === 'Calls' ? true : chart.group === 'Execution' ? edges.length !== 1 : current === nodes.length - 1;
+    get('play').disabled = chart.group === 'Calls' || nodes.length === 1 || (chart.group === 'Execution' && edges.length > 1);
   }
   function step(edge) {
     const edges = outgoing();
@@ -149,6 +175,7 @@ export const flowScript = String.raw`
     layout = layouts[chart.layout];
     scene.replaceChildren();
     get('mode').textContent = chart.group === 'Execution' ? 'D2  /  Possible path · static analysis' :
+      chart.group === 'Calls' ? 'D2  /  Static calls · resolved caller to callee, not execution order' :
       chart.group === 'Structure' ? 'D2  /  Structure · arrows show containment' :
       chart.group === 'Cycles' ? 'D2  /  Circular component · resolved imports, not runtime order' :
       chart.group === 'Symbols' ? 'D2  /  Symbol tour' : 'D2  /  Dependency tour · arrows show imports';
@@ -170,7 +197,7 @@ export const flowScript = String.raw`
       svg('title',{},el,node.label+' · '+node.path+':'+node.line);
       svg('rect',{width:184,height:72,rx:14},el);
       const tag = chart.group === 'Execution' ? node.kind : chart.group === 'Architecture' ? 'Module' :
-        chart.group === 'Structure' ? 'Element' : chart.group === 'Symbols' ? 'Symbol' : 'File';
+        chart.group === 'Calls' ? 'Function' : chart.group === 'Structure' ? 'Element' : chart.group === 'Symbols' ? 'Symbol' : 'File';
       svg('text',{x:92,y:19,class:'df-tag'},el,tag.toUpperCase()+'  /  '+(i+1));
       const label = node.label.length > 38 ? node.label.slice(0,36)+'…' : node.label;
       const rows = label.length > 19 ? [label.slice(0,19),label.slice(19)] : [label];
@@ -194,7 +221,7 @@ export const flowScript = String.raw`
     picker.replaceChildren();
     charts.forEach((c,i) => {
       if (!(c.group+' '+c.title).toLowerCase().includes(term) &&
-          !c.nodes.some(n => n.path.toLowerCase().includes(term))) return;
+          !c.nodes.some(n => (n.path+' '+n.label).toLowerCase().includes(term))) return;
       if (!groups.has(c.group)) {
         const group = document.createElement('optgroup');
         group.label = c.group; groups.set(c.group,group); picker.append(group);

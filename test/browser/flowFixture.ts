@@ -14,7 +14,9 @@ export async function submitForm(form: Form) {
 export function retry() {
   while (pending()) send();
   return done();
-}` }, ...languageFiles];
+}` }, ...languageFiles,
+  { path: "src/caller.ts", language: "typescript", content: 'import { work } from "./callee";\nfunction run() { work(); }' },
+  { path: "src/callee.ts", language: "typescript", content: "export function work() {}" }];
   const project = new SourceAnalyzer().analyzeProject(files);
   const flows = await buildFlowReport(project, () => false, files);
   if (flows.partial || !flows.charts.length) throw new Error("D2 layout failed");

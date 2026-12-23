@@ -4,8 +4,11 @@ import os
 from playwright.sync_api import sync_playwright, expect
 
 with sync_playwright() as playwright:
-    browser = playwright.chromium.launch(
-        executable_path=os.environ.get("CHROMIUM_EXECUTABLE"), args=["--no-sandbox"])
+    if os.environ.get("DOCUMINT_FLOW_BROWSER") == "firefox":
+        browser = playwright.firefox.launch()
+    else:
+        browser = playwright.chromium.launch(
+            executable_path=os.environ.get("CHROMIUM_EXECUTABLE"), args=["--no-sandbox"])
     page = browser.new_page(offline=True)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -15,6 +18,7 @@ with sync_playwright() as playwright:
     def control(name):
         return panel.locator(f'[data-df="{name}"]')
 
+    panel.locator("input").fill("Execution submitForm")
     expect(control("detail")).to_have_text("submitForm")
     control("speed").select_option("2")
     control("play").click()
@@ -65,8 +69,20 @@ with sync_playwright() as playwright:
     expect(control("mode")).to_contain_text("containment")
     control("next").click()
     expect(control("detail")).to_have_text("jobs")
+    panel.locator("input").fill("Calls run · src/caller.ts")
+    expect(control("mode")).to_contain_text("Static calls")
+    expect(control("detail")).to_have_text("run")
+    expect(control("play")).to_be_disabled()
+    control("choices").get_by_role("button", name="Calls: work").click()
+    expect(control("detail")).to_have_text("work")
+    expect(control("source")).to_have_attribute("href", "../src/callee.ts#L1")
+    control("open").click()
+    expect(control("choices").get_by_role("button", name="Called by: run")).to_be_visible()
+    expect(control("choices").get_by_role("link")).to_have_attribute("href", "../src/caller.ts#L2")
+    control("choices").get_by_role("button", name="Called by: run").click()
+    expect(control("detail")).to_have_text("run")
     page.set_viewport_size({"width": 390, "height": 844})
     assert panel.evaluate("el => el.scrollWidth <= el.clientWidth")
     assert not errors, errors
-    print("PASS: D2 offline playback, branch paths, loop, links, zoom, keyboard, mobile")
+    print("PASS: D2 offline playback, branch paths, loop, links, zoom, keyboard, mobile, cross-file caller/callee navigation")
     browser.close()

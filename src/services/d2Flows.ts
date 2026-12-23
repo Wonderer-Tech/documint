@@ -1,3 +1,4 @@
+import { callGraphCharts } from "./callGraphCharts";
 import { circularComponents } from "../analyzer/circularDependencies";
 import { analyzeLanguageFlows } from "../analyzer/languageFlows";
 import type { WorkspaceFile } from "../types";
@@ -100,6 +101,7 @@ function* projectCharts(project: ProjectAnalysis): Generator<Flow & { group: str
     for (const flow of file.flows ?? []) yield { ...flow, group: flow.structure ? "Structure" : "Execution",
       nodes: flow.nodes.map(n => ({ ...n, path: normalizeProjectPath(n.path) })) };
   }
+  if (project.callGraph) yield* callGraphCharts(project.callGraph);
 }
 
 // Only generated integers reach D2. Labels are rendered as text in the reader.

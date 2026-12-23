@@ -1,3 +1,4 @@
+import { collectCallFacts, type CallFacts } from "./jsCallGraph";
 import { functionFlow, type Flow } from "./sourceFlows";
 import { parse, type ParserOptions } from "@babel/parser";
 import type * as t from "@babel/types";
@@ -29,7 +30,13 @@ export function analyzeJavaScriptLikeFile(file: WorkspaceFile): FileAnalysis {
   const environment = new Set<string>();
 
   const flows: Flow[] = [];
+  let callFacts: CallFacts | undefined;
   if (parsed) {
+    // Do not publish call edges from recovered or incomplete syntax.
+    if (parsed.end === file.content.length && !(parsed as t.File & { errors?: unknown[] }).errors?.length) {
+      try { callFacts = collectCallFacts(parsed.program, file.path); }
+      catch (error) { if (!(error instanceof RangeError)) throw error; }
+    }
     const explicitExportNames = collectExplicitExportNames(parsed.program);
     for (const statement of parsed.program.body) {
       collectStaticImport(statement, imports);
@@ -48,6 +55,7 @@ export function analyzeJavaScriptLikeFile(file: WorkspaceFile): FileAnalysis {
 
   const uniqueFileSymbols = uniqueSymbols(symbols);
   return {
+    ...(callFacts ? { callFacts } : {}),
     ...(flows.length ? { flows } : {}),
     ...(parsed && parsed.end === file.content.length && !(parsed as t.File & { errors?: unknown[] }).errors?.length &&
       !parsed.program.directives.length && parsed.program.body.every(statement => {
