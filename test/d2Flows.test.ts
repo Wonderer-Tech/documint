@@ -51,3 +51,17 @@ test("static-only eligibility requires complete declarations and no executable s
     assert.ok(!analyze(types + code).files[0].declarationsOnly);
   }
 });
+
+test("D2 cycle charts contain only edges within a circular component", async () => {
+  const files = [
+    { path: "a.ts", language: "typescript", content: 'import "./b";' },
+    { path: "b.ts", language: "typescript", content: 'import "./a"; import "./c";' },
+    { path: "c.ts", language: "typescript", content: 'export const c = 1;' },
+  ];
+  const report = await buildFlowReport(new SourceAnalyzer().analyzeProject(files));
+  const cycles = report.charts.filter(chart => chart.group === "Cycles");
+  assert.equal(report.partial, false);
+  assert.equal(cycles.length, 1);
+  assert.deepEqual(cycles[0].nodes.map(node => node.path), ["a.ts", "b.ts"]);
+  assert.deepEqual(cycles[0].edges.map(edge => [edge.from, edge.to]), [[0, 1], [1, 0]]);
+});

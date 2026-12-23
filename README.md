@@ -62,6 +62,8 @@ Dependency arrows represent resolved imports. Execution diagrams show possible p
 
 **Structure** arrows show containment. Declarative documents have no inferred execution order. Grammar support varies by dialect. Dynamic calls, complex expressions, cleanup handlers and unsupported control transfers may be summarized or link to source. The explorer includes up to 100 diagrams per file, with a 48-node budget per routine and a 36-node structure preview. The Project Map remains independent.
 
+Circular import components appear in the Flow explorer’s **Cycles** group. Each arrow is a resolved source import; large components are split into edge pages without inventing an execution order. A self-import is included when resolved by the analyzer.
+
 ## Project Map
 
 The offline Project Map uses the same source analysis in both modes and makes zero inference requests. Explore modules and files, inspect symbols and source links, trace dependencies, and export the tree as SVG or PNG. The HTML report also includes **Big Picture**, runtime flow, dependency reach, and suggested starting files.

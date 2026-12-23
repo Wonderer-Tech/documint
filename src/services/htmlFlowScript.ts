@@ -95,7 +95,7 @@ export const flowScript = String.raw`
     get('open').onclick = () => { search.value = ''; populate(target); };
     const choices = get('choices'), edges = outgoing();
     choices.replaceChildren();
-    if (edges.length > 1 && chart.group !== "Structure") {
+    if (edges.length > 1 && chart.group !== "Structure" && chart.group !== "Cycles") {
       choices.append('Choose path');
       for (const option of edges) {
         const button = document.createElement('button');
@@ -150,6 +150,7 @@ export const flowScript = String.raw`
     scene.replaceChildren();
     get('mode').textContent = chart.group === 'Execution' ? 'D2  /  Possible path · static analysis' :
       chart.group === 'Structure' ? 'D2  /  Structure · arrows show containment' :
+      chart.group === 'Cycles' ? 'D2  /  Circular component · resolved imports, not runtime order' :
       chart.group === 'Symbols' ? 'D2  /  Symbol tour' : 'D2  /  Dependency tour · arrows show imports';
     lines = layout.routes.map((route,i) => {
       const curve = route.length > 3 && (route.length-1)%3 === 0;
