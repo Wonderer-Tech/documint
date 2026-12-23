@@ -7,17 +7,29 @@ import type { ProjectAnalysis } from "./sourceAnalyzer";
 export interface CallFunction { id: string; name: string; path: string; line: number }
 type Reference = { id: string } | { source: string; name: string };
 type Value = Reference | { namespace: string };
+export interface JourneyEntry {
+  id: string; kind: "route" | "jsx" | "dom" | "module" | "export";
+  label: string; path: string; line: number; column: number;
+  targets: { id: string; label: string }[]; unresolved: number;
+}
+interface EntryFact {
+  kind: "route" | "jsx" | "dom" | "export"; label: string; line: number; column: number;
+  targets: { target?: Reference; label: string }[];
+}
 export interface CallFacts {
   functions: CallFunction[];
   calls: { caller: string; target?: Reference; line: number; column: number }[];
   exports: { name: string; target?: Reference }[];
   stars: string[];
   data?: DataFacts;
+  entries: EntryFact[];
 }
 export interface CallGraph {
   functions: CallFunction[];
   edges: { from: string; to: string; sites: { line: number; column: number }[] }[];
   unresolved: number;
+  unresolvedByCaller: Record<string, number>;
+  entries: JourneyEntry[];
 }
 
 interface Binding { data?: string; value?: Value; alias?: { node: t.Node; scope: Scope }; written?: boolean; ambient?: boolean }
@@ -82,6 +94,8 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
   const functions: CallFunction[] = [];
   const ids = new Map<t.Node, string>();
   const pending: { caller: string; node: t.CallExpression | t.OptionalCallExpression; scope: Scope }[] = [];
+  const jsxHandlers: { node: t.JSXAttribute; scope: Scope }[] = [];
+  const receiverWrites: { node: t.Node; scope: Scope }[] = [];
   const writes: { name: string; scope: Scope }[] = [];
   const stars: string[] = [];
   const moduleId = path + ":module";
@@ -218,10 +232,15 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
     if (node.type === "AssignmentExpression" && unwrap(node.left).type === "Identifier")
       data.assignment(unwrap(node.left) as t.Identifier, node.right, scope, caller, node, node.operator);
     if (node.type === "ReturnStatement" && node.argument) data.returned(node.argument, scope, caller, node);
+    if (node.type === "JSXAttribute" && parent?.type === "JSXOpeningElement" &&
+        parent.name.type === "JSXIdentifier" && /^[a-z]/.test(parent.name.name) && !parent.name.name.includes("-"))
+      jsxHandlers.push({ node, scope });
     if (node.type === "AssignmentExpression" || node.type === "UpdateExpression" ||
         node.type === "ForInStatement" || node.type === "ForOfStatement") {
       const target = node.type === "UpdateExpression" ? node.argument : node.left;
       for (const name of patternNames(target)) writes.push({ name, scope });
+      if (target.type === "MemberExpression" || target.type === "OptionalMemberExpression")
+        receiverWrites.push({ node: target.object, scope });
     }
     if (node.type === "WithStatement") unsafe = true;
     if (node.type === "CallExpression" || node.type === "OptionalCallExpression") {
@@ -263,6 +282,91 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
     const target = unsafe ? undefined : value(node, scope);
     return target && !("namespace" in target) ? target : undefined;
   };
+  const entries: EntryFact[] = [];
+  const addEntry = (kind: EntryFact["kind"], label: string, node: t.Node, targets: EntryFact["targets"]) =>
+    entries.push({ kind, label, line: lineOf(node), column: (node.loc?.start.column ?? 0) + 1, targets });
+  // Recognize only immutable receivers constructed by an exact Express ESM
+  // import. Arbitrary objects named router/app are not framework evidence.
+  function expressReceiver(node: t.Node, scope: Scope, seen = new Set<Binding>()): Binding | undefined {
+    node = unwrap(node);
+    if (node.type !== "Identifier") return;
+    const binding = lookup(scope, node.name);
+    if (!binding?.alias || binding.written || seen.has(binding) || seen.size >= 128) return;
+    seen.add(binding);
+    const init = unwrap(binding.alias.node);
+    if (init.type === "Identifier") return expressReceiver(init, binding.alias.scope, seen);
+    if (init.type !== "CallExpression") return;
+    const factory = reference(init.callee, binding.alias.scope);
+    if (factory && "source" in factory && factory.source === "express" &&
+        (factory.name === "default" || factory.name === "Router")) return binding;
+    if (init.callee.type === "MemberExpression" && !init.callee.computed &&
+        init.callee.property.type === "Identifier" && init.callee.property.name === "Router") {
+      const owner = reference(init.callee.object, binding.alias.scope);
+      if (owner && "source" in owner && owner.source === "express" && owner.name === "default") return binding;
+    }
+    return undefined;
+  }
+  // Browser event registration on unshadowed window/document or an immutable
+  // element reference returned by a direct document query. Do not infer an
+  // event source merely from a variable or custom object's method name.
+  const globalDomWrites = new Set(writes.filter(w => !lookup(w.scope, w.name)).map(w => w.name));
+  function domReceiver(node: t.Node, scope: Scope, seen = new Set<Binding>()): string | Binding | undefined {
+    node = unwrap(node);
+    if (node.type !== "Identifier") return;
+    const binding = lookup(scope, node.name);
+    if (!binding) return ["document", "window"].includes(node.name) && !globalDomWrites.has(node.name) ? node.name : undefined;
+    if (!binding.alias || binding.written || seen.has(binding) || seen.size >= 128) return;
+    seen.add(binding);
+    const init = unwrap(binding.alias.node);
+    if (init.type === "Identifier") return domReceiver(init, binding.alias.scope, seen);
+    if (init.type !== "CallExpression" || init.callee.type !== "MemberExpression" ||
+        init.callee.computed || init.callee.property.type !== "Identifier" ||
+        !["getElementById", "querySelector"].includes(init.callee.property.name)) return;
+    return domReceiver(init.callee.object, binding.alias.scope, seen) === "document" ? binding : undefined;
+  }
+  if (!unsafe) {
+    const invalidReceivers = new Set(receiverWrites.map(w => expressReceiver(w.node, w.scope)).filter(Boolean));
+    for (const { node, scope } of pending) {
+      if (node.type !== "CallExpression" || node.callee.type !== "MemberExpression" ||
+          node.callee.computed || node.callee.property.type !== "Identifier") continue;
+      const method = node.callee.property.name;
+      if (!["get", "post", "put", "patch", "delete", "options", "head", "all"].includes(method)) continue;
+      const receiver = expressReceiver(node.callee.object, scope);
+      if (!receiver || invalidReceivers.has(receiver)) continue;
+      const route = node.arguments[0];
+      if (route?.type !== "StringLiteral" && !(route?.type === "TemplateLiteral" && !route.expressions.length)) continue;
+      if (node.arguments.length < 2) continue;
+      // Path literals are not copied into documentation; source link shows
+      // the exact registration. Preserve positions without guessing arrays.
+      addEntry("route", "Express " + method.toUpperCase(), node, node.arguments.slice(1).map((arg, i) => ({
+        target: arg.type === "SpreadElement" || arg.type === "ArgumentPlaceholder" ? undefined : reference(arg, scope),
+        label: "handler " + (i + 1),
+      })));
+    }
+    const invalidDom = new Set(receiverWrites.map(w => domReceiver(w.node, w.scope)).filter(Boolean));
+    const browserEvents = new Set(["submit", "click", "change", "input", "reset", "keydown", "keyup",
+      "pointerdown", "pointerup", "focus", "blur", "DOMContentLoaded", "load", "dragstart", "drop", "dblclick"]);
+    for (const { node, scope } of pending) {
+      const callee = node.callee;
+      if ((callee.type !== "MemberExpression" && callee.type !== "OptionalMemberExpression") ||
+          callee.computed || callee.property.type !== "Identifier" || callee.property.name !== "addEventListener") continue;
+      const receiver = domReceiver(callee.object, scope);
+      if (!receiver || invalidDom.has(receiver)) continue;
+      const [event, handler] = node.arguments;
+      if (event?.type !== "StringLiteral" || !browserEvents.has(event.value) || !handler) continue;
+      addEntry("dom", "DOM " + event.value, node, [{
+        target: handler.type === "SpreadElement" || handler.type === "ArgumentPlaceholder" ? undefined : reference(handler, scope),
+        label: "event handler",
+      }]);
+    }
+    const events = new Set(["onClick", "onSubmit", "onChange", "onInput", "onReset", "onKeyDown", "onKeyUp",
+      "onPointerDown", "onPointerUp", "onFocus", "onBlur", "onDoubleClick", "onDragStart", "onDrop"]);
+    for (const { node, scope } of jsxHandlers) {
+      if (node.name.type !== "JSXIdentifier" || !events.has(node.name.name) ||
+          node.value?.type !== "JSXExpressionContainer" || node.value.expression.type === "JSXEmptyExpression") continue;
+      addEntry("jsx", "JSX " + node.name.name, node, [{ target: reference(node.value.expression, scope), label: "event handler" }]);
+    }
+  }
   const exports: CallFacts["exports"] = [];
   for (const statement of program.body) {
     if (statement.type === "ExportDefaultDeclaration") {
@@ -299,7 +403,27 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
       }
     } else if (statement.type === "ExportAllDeclaration" && statement.exportKind !== "type") stars.push(statement.source.value);
   }
-  return { functions, exports, stars, data: data.finish(unsafe, stars), calls: pending.map(({ caller, node, scope }) =>
+  if (!unsafe) {
+    const exportTargets = new Map(exports.map(e => [e.name, e.target]));
+    for (const statement of program.body) {
+      if (statement.type === "ExportDefaultDeclaration") {
+        const target = exportTargets.get("default");
+        if (target) addEntry("export", "Export default", statement, [{ target, label: "exported entry" }]);
+      } else if (statement.type === "ExportNamedDeclaration" && statement.exportKind !== "type") {
+        const decl = statement.declaration;
+        const names = decl?.type === "FunctionDeclaration" && decl.id ? [decl.id.name] :
+          decl?.type === "VariableDeclaration" ? decl.declarations.flatMap(d => patternNames(d.id)) : [];
+        for (const spec of statement.specifiers)
+          if (spec.type === "ExportSpecifier" && spec.exportKind !== "type") names.push(nameOf(spec.exported));
+        for (const name of names) {
+          const target = exportTargets.get(name);
+          if (target) addEntry("export", "Export " + (/^[A-Za-z_$][\w$]*$/.test(name) ? name : "(named)"),
+            statement, [{ target, label: "exported entry" }]);
+        }
+      }
+    }
+  }
+  return { functions, exports, stars, entries, data: data.finish(unsafe, stars), calls: pending.map(({ caller, node, scope }) =>
     ({ caller, target: reference(node.callee, scope), line: lineOf(node), column: (node.loc?.start.column ?? 0) + 1 })) };
 }
 
@@ -348,17 +472,38 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
     } finally { seen.delete(key); }
   }
   const edges = new Map<string, CallGraph["edges"][number]>();
+  const unresolvedByCaller: Record<string, number> = Object.create(null);
+  const entries: JourneyEntry[] = [];
   let unresolved = 0;
+  function resolved(path: string, target?: Reference): Result {
+    const key = JSON.stringify([path, target]);
+    if (!resolvedExports.has(key)) resolvedExports.set(key, resolve(path, target, new Set(), { remaining: 2048 }));
+    return resolvedExports.get(key);
+  }
   for (const [path, file] of files) for (const call of file.callFacts!.calls) {
-    const keyOfTarget = JSON.stringify([path, call.target]);
-    if (!resolvedExports.has(keyOfTarget))
-      resolvedExports.set(keyOfTarget, resolve(path, call.target, new Set(), { remaining: 2048 }));
-    const to = resolvedExports.get(keyOfTarget);
-    if (!to) { unresolved++; continue; }
+    const to = resolved(path, call.target);
+    if (!to) { unresolved++; unresolvedByCaller[call.caller] = (unresolvedByCaller[call.caller] ?? 0) + 1; continue; }
     const key = JSON.stringify([call.caller, to]);
     let edge = edges.get(key);
     if (!edge) { edge = { from: call.caller, to, sites: [] }; edges.set(key, edge); }
     edge.sites.push({ line: call.line, column: call.column });
   }
-  return { functions, edges: [...edges.values()], unresolved };
+  for (const [path, file] of files) for (const [index, fact] of file.callFacts!.entries.entries()) {
+    const targets = fact.targets.flatMap(t => {
+      const id = resolved(path, t.target);
+      return id ? [{ id, label: t.label }] : [];
+    });
+    if (fact.kind === "export" && !targets.length) continue;
+    entries.push({ id: JSON.stringify([path, fact.kind, fact.line, fact.column, index]),
+      kind: fact.kind, label: fact.label, path: file.path, line: fact.line, column: fact.column,
+      targets, unresolved: fact.targets.length - targets.length });
+  }
+  // Actual top-level resolved invocation evidence, not a filename heuristic.
+  const moduleIds = new Set(functions.filter(f => f.name === "(module)" && f.id === f.path + ":module").map(f => f.id));
+  const moduleRoots = new Set([...edges.values()].filter(e => moduleIds.has(e.from)).map(e => e.from));
+  for (const fn of functions) if (moduleRoots.has(fn.id)) entries.push({
+    id: JSON.stringify([fn.id, "module"]), kind: "module", label: "Module invocation", path: fn.path,
+    line: 1, column: 1, targets: [{ id: fn.id, label: "module body" }], unresolved: 0,
+  });
+  return { functions, edges: [...edges.values()], unresolved, unresolvedByCaller, entries };
 }

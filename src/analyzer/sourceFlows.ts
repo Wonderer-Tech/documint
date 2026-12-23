@@ -5,6 +5,7 @@ export interface FlowNode {
   callId?: string;
   dataId?: string;
   dataKind?: string;
+  journeyUnresolved?: number;
   path: string;
   line: number;
   kind: "start" | "action" | "decision" | "end" | "error";
@@ -12,6 +13,8 @@ export interface FlowNode {
 export interface FlowEdge { from: number; to: number; label: string; callSites?: { line: number; column: number }[]; dataSite?: { path: string; line: number; column: number } }
 export interface Flow {
   structure?: boolean;
+  functionId?: string;
+  journeyLimited?: boolean;
   title: string;
   nodes: FlowNode[];
   edges: FlowEdge[];
@@ -137,12 +140,12 @@ export function functionFlow(node: t.Node, parent: t.Node | undefined, path: str
       : add(node.body, "Return " + describe(node.body), "end"));
   } catch (e) {
     if (e !== tooLarge) throw e;
-    return { title, nodes: [nodes[start], { ...nodes[start], label: "Complex flow · see source", kind: "end" }],
+    return { title, functionId: path + ":" + node.start, nodes: [nodes[start], { ...nodes[start], label: "Complex flow · see source", kind: "end" }],
       edges: [{ from: 0, to: 1, label: "" }] };
   }
   const reachable = new Set([start]);
   for (const id of reachable) for (const e of edges) if (e.from === id) reachable.add(e.to);
   const order = Array.from(reachable);
-  return { title, nodes: order.map(id => nodes[id]), edges: edges.filter(e => reachable.has(e.from))
+  return { title, functionId: path + ":" + node.start, nodes: order.map(id => nodes[id]), edges: edges.filter(e => reachable.has(e.from))
     .map(e => ({ ...e, from: order.indexOf(e.from), to: order.indexOf(e.to) })) };
 }

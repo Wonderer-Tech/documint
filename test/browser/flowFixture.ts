@@ -15,8 +15,9 @@ export function retry() {
   while (pending()) send();
   return done();
 }` }, ...languageFiles,
-  { path: "src/caller.ts", language: "typescript", content: 'import { work } from "./callee";\nfunction run(input: number) { const value = work(input); return value; }' },
-  { path: "src/callee.ts", language: "typescript", content: "export function work(raw: number) { return raw; }" }];
+  { path: "src/caller.ts", language: "typescript", content: 'import { work } from "./callee";\nexport function run(input: number) { const value = work(input); return value; }' },
+  { path: "src/callee.ts", language: "typescript", content: "export function work(raw: number) { return raw; }" },
+  { path: "src/api.ts", language: "typescript", content: 'import express from "express"; import {run} from "./caller"; const app = express(); app.post("/login", run); app.get("/other", run, () => run(1));' }];
   const project = new SourceAnalyzer().analyzeProject(files);
   const flows = await buildFlowReport(project, () => false, files);
   if (flows.partial || !flows.charts.length) throw new Error("D2 layout failed");

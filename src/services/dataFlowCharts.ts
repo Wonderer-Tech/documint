@@ -23,7 +23,7 @@ export function* dataFlowCharts(graph: DataGraph): Generator<Flow & { group: str
       const ids = [...new Set(page.flatMap(e => [e.from, e.to]))];
       const index = new Map(ids.map((id, i) => [id, i]));
       yield {
-        group: "Data flow",
+        group: "Data flow", functionId: owner,
         title: fn.name + " · " + normalizeProjectPath(fn.path) + ":" + fn.line +
           (edges.length > 12 ? " · page " + (offset / 12 + 1) + "/" + Math.ceil(edges.length / 12) : ""),
         nodes: ids.map(id => {

@@ -201,6 +201,7 @@ test("AI and Local generate identical visual payloads without map inference, inc
   assert.ok(flowData(html));
   assert.equal(flowData(html), flowData(local.html));
   assert.ok(JSON.parse(flowData(html)!).charts.some((chart: { group: string }) => chart.group === "Data flow"));
+  assert.ok(JSON.parse(flowData(html)!).charts.some((chart: { group: string }) => chart.group === "Feature journey"));
   const calls = JSON.parse(flowData(html)!).charts.filter((chart: { group: string }) => chart.group === "Calls");
   assert.ok(calls.some((chart: { nodes: { label: string; path: string }[] }) =>
     chart.nodes[0].label === "start" && chart.nodes.some(node => node.path === "src/lib/store.ts")));

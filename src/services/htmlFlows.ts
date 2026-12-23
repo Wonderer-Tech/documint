@@ -35,6 +35,7 @@ export function flowFragments(report: FlowReport | undefined, nonce: string) {
         <button data-df="open">Open flow</button>
         <a data-df="docs">File notes</a><a data-df="source" target="_blank" rel="noopener">Source ↗</a>
       </div>
+      ${report.journeyOmitted ? "<small>" + report.journeyOmitted + " additional entry candidates omitted from bounded journey previews. Explore the call graphs for details.</small>" : ""}
       ${report.partial ? "<small>Some diagrams were unavailable. See file notes for details.</small>" : ""}
     </section>`,
     script: `<script nonce="${nonce}" type="application/json" id="df-data">${data}</script>

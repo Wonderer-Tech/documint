@@ -15,8 +15,8 @@ export const flowScript = String.raw`
     parent.appendChild(el);
     return el;
   };
-  const related = new Map(), callFocus = new Map(), dataPages = new Map();
-  for (const group of ['Execution','Calls','Data flow','Structure','Imports','Symbols']) {
+  const related = new Map(), callFocus = new Map(), dataPages = new Map(), functionCharts = new Map();
+  for (const group of ['Execution','Calls','Data flow','Feature journey','Structure','Imports','Symbols']) {
     charts.forEach((chart,i) => {
       if (chart.group !== group) return;
       if (group === 'Calls' && !callFocus.has(chart.nodes[0].callId)) callFocus.set(chart.nodes[0].callId, i);
@@ -24,14 +24,19 @@ export const flowScript = String.raw`
         if (!dataPages.has(node.dataId)) dataPages.set(node.dataId, []);
         dataPages.get(node.dataId).push(i);
       }
-      const paths = group === 'Calls' || group === 'Data flow' ? new Set(chart.nodes.map(node => node.path)) : [chart.nodes[0].path];
+      if (chart.functionId) {
+        if (!functionCharts.has(chart.functionId)) functionCharts.set(chart.functionId, new Map());
+        const map = functionCharts.get(chart.functionId);
+        if (!map.has(group)) map.set(group, i);
+      }
+      const paths = group === 'Calls' || group === 'Data flow' || group === 'Feature journey' ? new Set(chart.nodes.map(node => node.path)) : [chart.nodes[0].path];
       for (const path of paths) {
         if (!related.has(path)) related.set(path, []);
         related.get(path).push(i);
       }
     });
   }
-  let chart, layout, current, history, nodes, lines, timer, drag;
+  let chart, layout, current, history, nodes, lines, timer, drag, journeyReturn;
   let scale = 1, x = 0, y = 0;
   function position() {
     scene.setAttribute('transform', 'translate(' + x + ' ' + y + ') scale(' + scale + ')');
@@ -72,6 +77,7 @@ export const flowScript = String.raw`
     lines?.forEach(line => line.classList.remove('travel'));
     get('play').textContent = 'Play';
   }
+  function directedWalk() { return chart.group === 'Execution' || chart.group === 'Feature journey'; }
   function outgoing() {
     return chart.edges.filter(edge => edge.from === current);
   }
@@ -92,7 +98,8 @@ export const flowScript = String.raw`
     }
     const path = node.path.replace(/\\/g,'/');
     get('detail').textContent = node.label;
-    get('path').textContent = path + ':' + node.line;
+    get('path').textContent = path + ':' + node.line +
+      (chart.group === 'Feature journey' && node.journeyUnresolved ? ' · ' + node.journeyUnresolved + ' unresolved site(s)' : '');
     get('source').hidden = path.split('/').includes('..');
     get('source').href = '../' + path.split('/').map(encodeURIComponent).join('/') + '#L' + node.line;
     get('docs').hidden = !headings.has(path);
@@ -101,7 +108,7 @@ export const flowScript = String.raw`
       chart.group === 'Data flow' ? (dataPages.get(node.dataId)?.find(i => charts[i] !== chart) ?? -1) :
       (related.get(path)?.find(i => charts[i] !== chart) ?? -1);
     get('open').textContent = chart.group === 'Calls' ? 'Explore calls' : chart.group === 'Data flow' ? 'Explore data' : 'Open flow';
-    get('open').hidden = target < 0 || charts[target] === chart || chart.group === 'Execution';
+    get('open').hidden = target < 0 || charts[target] === chart || chart.group === 'Execution' || chart.group === 'Feature journey';
     get('open').onclick = () => {
       search.value = ''; populate(target);
       if (chart.group === 'Data flow' && node.dataId) {
@@ -132,6 +139,41 @@ export const flowScript = String.raw`
         }
         if (option.callSites.length > 5) choices.append('+' + (option.callSites.length - 5) + ' more call sites');
       }
+    } else if (chart.group === 'Feature journey') {
+      for (const option of edges) {
+        const peer = chart.nodes[option.to];
+        const button = document.createElement('button');
+        button.textContent = 'Follow: ' + peer.label;
+        button.title = option.label;
+        button.onclick = () => {
+          pause(); step(option);
+          scene.style.setProperty('--df-time', '650ms');
+          lines[chart.edges.indexOf(option)].classList.add('travel');
+        };
+        choices.append(button);
+        for (const site of (option.callSites || []).slice(0, 5)) {
+          if (node.path.split('/').includes('..')) continue;
+          const link = document.createElement('a');
+          link.textContent = 'L' + site.line + ':' + site.column;
+          link.title = node.path + ':' + site.line + ':' + site.column;
+          link.target = '_blank'; link.rel = 'noopener';
+          link.href = '../' + node.path.split('/').map(encodeURIComponent).join('/') + '#L' + site.line;
+          choices.append(link);
+        }
+        if (option.callSites?.length > 5) choices.append('+' + (option.callSites.length - 5) + ' more call sites');
+      }
+      for (const [group, label] of [['Execution','Execution flow'],['Data flow','Data flow'],['Calls','Call graph']]) {
+        const index = functionCharts.get(node.callId)?.get(group);
+        if (index === undefined) continue;
+        const button = document.createElement('button');
+        button.textContent = label;
+        button.onclick = () => {
+          journeyReturn = { index:Number(picker.value), node:current, history:history.slice() };
+          search.value = ''; populate(index);
+        };
+        choices.append(button);
+      }
+      if (chart.journeyLimited) choices.append('Bounded preview · explore call graphs to continue.');
     } else if (chart.group === 'Data flow') {
       for (const option of chart.edges.filter(e => e.from === id || e.to === id)) {
         const outgoing = option.from === id;
@@ -165,13 +207,22 @@ export const flowScript = String.raw`
         choices.append(button);
       }
     }
+    if (journeyReturn && chart.group !== 'Feature journey') {
+      const back = document.createElement('button');
+      back.textContent = 'Return to journey';
+      back.onclick = () => {
+        const previous = journeyReturn; journeyReturn = undefined;
+        search.value = ''; populate(previous.index); history = previous.history; show(previous.node, history.at(-1)?.edge);
+      };
+      choices.append(back);
+    }
     get('prev').disabled = !history.length;
-    get('next').disabled = chart.group === 'Calls' || chart.group === 'Data flow' ? true : chart.group === 'Execution' ? edges.length !== 1 : current === nodes.length - 1;
-    get('play').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || nodes.length === 1 || (chart.group === 'Execution' && edges.length > 1);
+    get('next').disabled = chart.group === 'Calls' || chart.group === 'Data flow' ? true : directedWalk() ? edges.length !== 1 : current === nodes.length - 1;
+    get('play').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || nodes.length === 1 || (chart.group === 'Execution' && edges.length > 1) || (chart.group === 'Feature journey' && edges.length !== 1);
   }
   function step(edge) {
     const edges = outgoing();
-    const target = edge || (chart.group === 'Execution' ? edges[0] : edges.find(e => e.to === current+1));
+    const target = edge || (directedWalk() ? edges[0] : edges.find(e => e.to === current+1));
     const next = target ? target.to : current+1;
     const loop = history.some(h => h.id === next) || next === current;
     history.push({id:current, edge:target});
@@ -180,7 +231,7 @@ export const flowScript = String.raw`
   }
   function schedule() {
     clearTimeout(timer);
-    const route = outgoing().find(e => chart.group === 'Execution' || e.to === current+1);
+    const route = outgoing().find(e => directedWalk() || e.to === current+1);
     lines.forEach((line,i) => line.classList.toggle('travel',chart.edges[i] === route));
     scene.style.setProperty('--df-time', (1250 / Number(get('speed').value))+'ms');
     timer = setTimeout(() => {
@@ -209,6 +260,7 @@ export const flowScript = String.raw`
     layout = layouts[chart.layout];
     scene.replaceChildren();
     get('mode').textContent = chart.group === 'Execution' ? 'D2  /  Possible path · static analysis' :
+      chart.group === 'Feature journey' ? 'D2  /  Possible feature reachability · not runtime order' :
       chart.group === 'Data flow' ? 'D2  /  Possible value dependencies · not execution order' :
       chart.group === 'Calls' ? 'D2  /  Static calls · resolved caller to callee, not execution order' :
       chart.group === 'Structure' ? 'D2  /  Structure · arrows show containment' :
@@ -232,7 +284,7 @@ export const flowScript = String.raw`
       svg('title',{},el,node.label+' · '+node.path+':'+node.line);
       svg('rect',{width:184,height:72,rx:14},el);
       const tag = chart.group === 'Execution' ? node.kind : chart.group === 'Architecture' ? 'Module' :
-        chart.group === 'Calls' ? 'Function' : chart.group === 'Data flow' ? node.dataKind : chart.group === 'Structure' ? 'Element' : chart.group === 'Symbols' ? 'Symbol' : 'File';
+        chart.group === 'Feature journey' ? (node.callId ? 'Function' : 'Entry') : chart.group === 'Calls' ? 'Function' : chart.group === 'Data flow' ? node.dataKind : chart.group === 'Structure' ? 'Element' : chart.group === 'Symbols' ? 'Symbol' : 'File';
       svg('text',{x:92,y:19,class:'df-tag'},el,tag.toUpperCase()+'  /  '+(i+1));
       const label = node.label.length > 38 ? node.label.slice(0,36)+'…' : node.label;
       const rows = label.length > 19 ? [label.slice(0,19),label.slice(19)] : [label];
@@ -269,8 +321,8 @@ export const flowScript = String.raw`
     if (index >= 0) picker.value = String(index);
     draw();
   }
-  picker.onchange = draw;
-  search.oninput = () => populate(-1);
+  picker.onchange = () => { journeyReturn = undefined; draw(); };
+  search.oninput = () => { journeyReturn = undefined; populate(-1); };
   for (const [path, id] of headings) {
     if (!related.has(path)) continue;
     const button = document.createElement('button');

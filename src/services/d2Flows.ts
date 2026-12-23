@@ -1,3 +1,4 @@
+import { featureJourneyCharts, MAX_JOURNEYS } from "./featureJourneyCharts";
 import { dataFlowCharts } from "./dataFlowCharts";
 import { callGraphCharts } from "./callGraphCharts";
 import { circularComponents } from "../analyzer/circularDependencies";
@@ -17,6 +18,7 @@ export interface FlowReport {
   charts: (Flow & { group: string; layout: number })[];
   layouts: Layout[];
   partial: boolean;
+  journeyOmitted?: number;
 }
 
 function* projectCharts(project: ProjectAnalysis): Generator<Flow & { group: string }> {
@@ -104,6 +106,7 @@ function* projectCharts(project: ProjectAnalysis): Generator<Flow & { group: str
   }
   if (project.callGraph) yield* callGraphCharts(project.callGraph);
   if (project.dataGraph) yield* dataFlowCharts(project.dataGraph);
+  if (project.callGraph) yield* featureJourneyCharts(project.callGraph);
 }
 
 // Only generated integers reach D2. Labels are rendered as text in the reader.
@@ -136,6 +139,8 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
     engine = new runtime.D2();
     const analysis = await analyzeLanguageFlows(project, files, cancelled);
     report.partial = analysis.partial;
+    const omitted = Math.max(0, (analysis.project.callGraph?.entries.length ?? 0) - MAX_JOURNEYS);
+    if (omitted) report.journeyOmitted = omitted;
     for (const chart of projectCharts(analysis.project)) {
       if (cancelled()) break;
       const source = topology(chart);

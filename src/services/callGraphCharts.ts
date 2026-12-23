@@ -20,7 +20,7 @@ export function* callGraphCharts(graph: CallGraph): Generator<Flow & { group: st
       const visible = [...new Set([focus, ...page.flatMap(e => [e.from, e.to])])];
       const indices = new Map(visible.map((id, index) => [id, index]));
       yield {
-        group: "Calls",
+        group: "Calls", functionId: focus,
         title: fn.name + " · " + normalizeProjectPath(fn.path) + ":" + fn.line +
           (edges.length > 12 ? " · page " + (offset / 12 + 1) + "/" + Math.ceil(edges.length / 12) : ""),
         nodes: visible.map(id => {
