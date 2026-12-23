@@ -1,3 +1,4 @@
+import { dataFlowCharts } from "./dataFlowCharts";
 import { callGraphCharts } from "./callGraphCharts";
 import { circularComponents } from "../analyzer/circularDependencies";
 import { analyzeLanguageFlows } from "../analyzer/languageFlows";
@@ -102,6 +103,7 @@ function* projectCharts(project: ProjectAnalysis): Generator<Flow & { group: str
       nodes: flow.nodes.map(n => ({ ...n, path: normalizeProjectPath(n.path) })) };
   }
   if (project.callGraph) yield* callGraphCharts(project.callGraph);
+  if (project.dataGraph) yield* dataFlowCharts(project.dataGraph);
 }
 
 // Only generated integers reach D2. Labels are rendered as text in the reader.

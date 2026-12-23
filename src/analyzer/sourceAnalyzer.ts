@@ -1,3 +1,4 @@
+import { resolveDataGraph } from "./jsDataFlow";
 import { resolveCallGraph } from "./jsCallGraph";
 import * as path from "path";
 import type { WorkspaceFile } from "../types";
@@ -101,6 +102,7 @@ export class SourceAnalyzer extends BaseSourceAnalyzer {
     }
 
     project.callGraph = resolveCallGraph(project);
+    project.dataGraph = resolveDataGraph(project.files.flatMap(f => f.callFacts?.data ? [f.callFacts.data] : []), project.callGraph, project.files.map(f => f.path));
     return project;
   }
 }

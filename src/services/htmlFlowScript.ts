@@ -15,12 +15,16 @@ export const flowScript = String.raw`
     parent.appendChild(el);
     return el;
   };
-  const related = new Map(), callFocus = new Map();
-  for (const group of ['Execution','Calls','Structure','Imports','Symbols']) {
+  const related = new Map(), callFocus = new Map(), dataPages = new Map();
+  for (const group of ['Execution','Calls','Data flow','Structure','Imports','Symbols']) {
     charts.forEach((chart,i) => {
       if (chart.group !== group) return;
       if (group === 'Calls' && !callFocus.has(chart.nodes[0].callId)) callFocus.set(chart.nodes[0].callId, i);
-      const paths = group === 'Calls' ? new Set(chart.nodes.map(node => node.path)) : [chart.nodes[0].path];
+      if (group === 'Data flow') for (const node of chart.nodes) {
+        if (!dataPages.has(node.dataId)) dataPages.set(node.dataId, []);
+        dataPages.get(node.dataId).push(i);
+      }
+      const paths = group === 'Calls' || group === 'Data flow' ? new Set(chart.nodes.map(node => node.path)) : [chart.nodes[0].path];
       for (const path of paths) {
         if (!related.has(path)) related.set(path, []);
         related.get(path).push(i);
@@ -94,10 +98,17 @@ export const flowScript = String.raw`
     get('docs').hidden = !headings.has(path);
     get('docs').href = '#' + headings.get(path);
     const target = chart.group === 'Calls' ? (callFocus.get(node.callId) ?? -1) :
+      chart.group === 'Data flow' ? (dataPages.get(node.dataId)?.find(i => charts[i] !== chart) ?? -1) :
       (related.get(path)?.find(i => charts[i] !== chart) ?? -1);
-    get('open').textContent = chart.group === 'Calls' ? 'Explore calls' : 'Open flow';
+    get('open').textContent = chart.group === 'Calls' ? 'Explore calls' : chart.group === 'Data flow' ? 'Explore data' : 'Open flow';
     get('open').hidden = target < 0 || charts[target] === chart || chart.group === 'Execution';
-    get('open').onclick = () => { search.value = ''; populate(target); };
+    get('open').onclick = () => {
+      search.value = ''; populate(target);
+      if (chart.group === 'Data flow' && node.dataId) {
+        const index = chart.nodes.findIndex(n => n.dataId === node.dataId);
+        if (index >= 0) show(index);
+      }
+    };
     const choices = get('choices'), edges = outgoing();
     choices.replaceChildren();
     if (chart.group === 'Calls') {
@@ -121,6 +132,29 @@ export const flowScript = String.raw`
         }
         if (option.callSites.length > 5) choices.append('+' + (option.callSites.length - 5) + ' more call sites');
       }
+    } else if (chart.group === 'Data flow') {
+      for (const option of chart.edges.filter(e => e.from === id || e.to === id)) {
+        const outgoing = option.from === id;
+        const peer = chart.nodes[outgoing ? option.to : option.from];
+        const button = document.createElement('button');
+        button.textContent = (outgoing ? 'Flows to: ' : 'From: ') + peer.label;
+        button.title = option.label;
+        button.onclick = () => {
+          pause(); history.push({id:current,edge:option}); show(outgoing ? option.to : option.from,option);
+          scene.style.setProperty('--df-time', '650ms');
+          lines[chart.edges.indexOf(option)].classList.add('travel');
+        };
+        choices.append(button);
+        const site = option.dataSite;
+        if (site && !site.path.split('/').includes('..')) {
+          const link = document.createElement('a');
+          link.textContent = 'L' + site.line + ':' + site.column;
+          link.title = site.path + ':' + site.line + ':' + site.column;
+          link.target = '_blank'; link.rel = 'noopener';
+          link.href = '../' + site.path.split('/').map(encodeURIComponent).join('/') + '#L' + site.line;
+          choices.append(link);
+        }
+      }
     } else if (edges.length > 1 && chart.group !== "Structure" && chart.group !== "Cycles") {
       choices.append('Choose path');
       for (const option of edges) {
@@ -132,8 +166,8 @@ export const flowScript = String.raw`
       }
     }
     get('prev').disabled = !history.length;
-    get('next').disabled = chart.group === 'Calls' ? true : chart.group === 'Execution' ? edges.length !== 1 : current === nodes.length - 1;
-    get('play').disabled = chart.group === 'Calls' || nodes.length === 1 || (chart.group === 'Execution' && edges.length > 1);
+    get('next').disabled = chart.group === 'Calls' || chart.group === 'Data flow' ? true : chart.group === 'Execution' ? edges.length !== 1 : current === nodes.length - 1;
+    get('play').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || nodes.length === 1 || (chart.group === 'Execution' && edges.length > 1);
   }
   function step(edge) {
     const edges = outgoing();
@@ -175,6 +209,7 @@ export const flowScript = String.raw`
     layout = layouts[chart.layout];
     scene.replaceChildren();
     get('mode').textContent = chart.group === 'Execution' ? 'D2  /  Possible path · static analysis' :
+      chart.group === 'Data flow' ? 'D2  /  Possible value dependencies · not execution order' :
       chart.group === 'Calls' ? 'D2  /  Static calls · resolved caller to callee, not execution order' :
       chart.group === 'Structure' ? 'D2  /  Structure · arrows show containment' :
       chart.group === 'Cycles' ? 'D2  /  Circular component · resolved imports, not runtime order' :
@@ -197,7 +232,7 @@ export const flowScript = String.raw`
       svg('title',{},el,node.label+' · '+node.path+':'+node.line);
       svg('rect',{width:184,height:72,rx:14},el);
       const tag = chart.group === 'Execution' ? node.kind : chart.group === 'Architecture' ? 'Module' :
-        chart.group === 'Calls' ? 'Function' : chart.group === 'Structure' ? 'Element' : chart.group === 'Symbols' ? 'Symbol' : 'File';
+        chart.group === 'Calls' ? 'Function' : chart.group === 'Data flow' ? node.dataKind : chart.group === 'Structure' ? 'Element' : chart.group === 'Symbols' ? 'Symbol' : 'File';
       svg('text',{x:92,y:19,class:'df-tag'},el,tag.toUpperCase()+'  /  '+(i+1));
       const label = node.label.length > 38 ? node.label.slice(0,36)+'…' : node.label;
       const rows = label.length > 19 ? [label.slice(0,19),label.slice(19)] : [label];

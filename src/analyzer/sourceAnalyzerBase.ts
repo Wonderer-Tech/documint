@@ -62,6 +62,7 @@ export interface FileAnalysis {
 }
 
 export interface ProjectAnalysis {
+  dataGraph?: import("./jsDataFlow").DataGraph;
   callGraph?: import("./jsCallGraph").CallGraph;
   files: FileAnalysis[];
   entryPoints: string[];

@@ -3,11 +3,13 @@ import type * as t from "@babel/types";
 export interface FlowNode {
   label: string;
   callId?: string;
+  dataId?: string;
+  dataKind?: string;
   path: string;
   line: number;
   kind: "start" | "action" | "decision" | "end" | "error";
 }
-export interface FlowEdge { from: number; to: number; label: string; callSites?: { line: number; column: number }[] }
+export interface FlowEdge { from: number; to: number; label: string; callSites?: { line: number; column: number }[]; dataSite?: { path: string; line: number; column: number } }
 export interface Flow {
   structure?: boolean;
   title: string;

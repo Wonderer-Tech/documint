@@ -1,4 +1,5 @@
-import { posix } from "node:path";
+import { DataCollector, type DataFacts } from "./jsDataFlow";
+import { relativeModulePath } from "./jsModuleResolution";
 import { VISITOR_KEYS } from "@babel/types";
 import type * as t from "@babel/types";
 import type { ProjectAnalysis } from "./sourceAnalyzer";
@@ -11,6 +12,7 @@ export interface CallFacts {
   calls: { caller: string; target?: Reference; line: number; column: number }[];
   exports: { name: string; target?: Reference }[];
   stars: string[];
+  data?: DataFacts;
 }
 export interface CallGraph {
   functions: CallFunction[];
@@ -18,7 +20,7 @@ export interface CallGraph {
   unresolved: number;
 }
 
-interface Binding { value?: Value; alias?: { node: t.Node; scope: Scope }; written?: boolean; ambient?: boolean }
+interface Binding { data?: string; value?: Value; alias?: { node: t.Node; scope: Scope }; written?: boolean; ambient?: boolean }
 interface Scope { parent?: Scope; bindings: Map<string, Binding>; variable?: boolean }
 const scopeOf = (parent?: Scope, variable = false): Scope => ({ parent, bindings: new Map(), variable });
 const lineOf = (node: t.Node) => node.loc?.start.line ?? 1;
@@ -76,6 +78,7 @@ function children(node: t.Node): t.Node[] {
 // then resolve calls. Calls through unknown/mutable values never use name matching.
 export function collectCallFacts(program: t.Program, path: string): CallFacts {
   const root = scopeOf(undefined, true);
+  const data = new DataCollector<Scope>(path, (scope, name) => lookup(scope, name)?.data);
   const functions: CallFunction[] = [];
   const ids = new Map<t.Node, string>();
   const pending: { caller: string; node: t.CallExpression | t.OptionalCallExpression; scope: Scope }[] = [];
@@ -115,13 +118,30 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
       const self = scopeOf(scope);
       if (node.type === "FunctionExpression" && node.id) bind(self, node.id.name, { value: { id } });
       const parameters = scopeOf(self);
-      for (const param of node.params) for (const name of patternNames(param)) bind(parameters, name);
+      const slots: string[][] = [];
+      let rest: number | undefined;
+      for (const param of node.params) {
+        if (param.type === "Identifier" && param.name === "this") continue;
+        const names = patternNames(param);
+        const targets = names.map(name => {
+          const target = data.declaration(param, id, name, "parameter");
+          bind(parameters, name, { data: target });
+          return target;
+        });
+        if (param.type === "RestElement") rest = slots.length;
+        slots.push(targets);
+        if (param.type === "AssignmentPattern") data.assign(param.right, parameters, id, targets, param, "default value");
+      }
+      data.signature(id, slots, rest, !!node.generator, !!node.async);
       for (const param of node.params) visit(param, parameters, id, node);
       // Body var bindings must not shadow default parameter initializers.
       const body = scopeOf(parameters, true);
       if (node.body.type === "BlockStatement") {
         for (const statement of node.body.body) visit(statement, body, id, node.body);
-      } else visit(node.body, body, id, node);
+      } else {
+        data.returned(node.body, body, id, node.body);
+        visit(node.body, body, id, node);
+      }
       if ("computed" in node && node.computed && "key" in node) visit(node.key, scope, caller, node);
       if ("decorators" in node) for (const decorator of node.decorators ?? []) visit(decorator, scope, caller, node);
       return;
@@ -131,8 +151,11 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
       for (const spec of node.specifiers) {
         if (spec.type === "ImportSpecifier" && (spec.importKind === "type" || spec.importKind === "typeof")) continue;
         const source = node.source.value;
-        bind(scope, spec.local.name, { value: spec.type === "ImportNamespaceSpecifier" ? { namespace: source } :
-          { source, name: spec.type === "ImportDefaultSpecifier" ? "default" : nameOf(spec.imported) } });
+        const imported = spec.type === "ImportNamespaceSpecifier" ? undefined :
+          spec.type === "ImportDefaultSpecifier" ? "default" : nameOf(spec.imported);
+        const dataId = data.declaration(spec.local, caller, spec.local.name, "binding");
+        bind(scope, spec.local.name, { data: dataId, value: imported === undefined ? { namespace: source } : { source, name: imported } });
+        if (imported !== undefined) data.importValue(source, imported, dataId, spec);
       }
       return;
     }
@@ -141,14 +164,20 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
       if (node.kind === "var") while (!target.variable && target.parent) target = target.parent;
       for (const decl of node.declarations) {
         const init = decl.init && unwrap(decl.init);
+        const dataTargets: string[] = [];
         for (const name of patternNames(decl.id)) {
-          const binding: Binding = {};
+          const dataId = target.bindings.get(name)?.data ?? data.declaration(decl.id, caller, name, "binding");
+          const binding: Binding = { data: dataId };
           if (node.kind === "const" && decl.id.type === "Identifier" && init) {
             if (isFunction(init)) binding.value = { id: functionId(init, decl) };
             else binding.alias = { node: init, scope };
           }
           bind(target, name, binding);
+          const actual = target.bindings.get(name)?.data;
+          if (actual) dataTargets.push(actual);
         }
+        if (decl.init) data.assign(decl.init, scope, caller, dataTargets, decl,
+          decl.id.type === "Identifier" ? "initialize" : "destructure (aggregate)");
       }
     }
     if (node.type === "ClassProperty" || node.type === "ClassPrivateProperty" || node.type === "ClassAccessorProperty") {
@@ -184,7 +213,11 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
     if (node.type === "BlockStatement" || node.type === "CatchClause" ||
         node.type === "ForStatement" || node.type === "ForInStatement" || node.type === "ForOfStatement" ||
         node.type === "StaticBlock") scope = scopeOf(scope, node.type === "StaticBlock");
-    if (node.type === "CatchClause") for (const name of patternNames(node.param)) bind(scope, name);
+    if (node.type === "CatchClause") for (const name of patternNames(node.param))
+      bind(scope, name, { data: data.declaration(node.param!, caller, name, "binding") });
+    if (node.type === "AssignmentExpression" && unwrap(node.left).type === "Identifier")
+      data.assignment(unwrap(node.left) as t.Identifier, node.right, scope, caller, node, node.operator);
+    if (node.type === "ReturnStatement" && node.argument) data.returned(node.argument, scope, caller, node);
     if (node.type === "AssignmentExpression" || node.type === "UpdateExpression" ||
         node.type === "ForInStatement" || node.type === "ForOfStatement") {
       const target = node.type === "UpdateExpression" ? node.argument : node.left;
@@ -194,6 +227,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
     if (node.type === "CallExpression" || node.type === "OptionalCallExpression") {
       if (node.callee.type === "Identifier" && node.callee.name === "eval") unsafe = true;
       pending.push({ caller, node, scope });
+      data.call(node, scope, caller);
     }
     for (const child of children(node)) visit(child, scope, caller, node);
   }
@@ -236,22 +270,36 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
       // Named default declarations can be rebound; anonymous defaults cannot.
       const target = decl.type === "FunctionDeclaration" && decl.id ? reference(decl.id, root) : reference(decl, root);
       exports.push({ name: "default", target });
+      if (decl.type !== "FunctionDeclaration" && decl.type !== "ClassDeclaration" && decl.type !== "TSDeclareFunction")
+        data.exportDefault(decl, root, moduleId, statement);
+      else data.exportValue("default");
     } else if (statement.type === "ExportNamedDeclaration" && statement.exportKind !== "type") {
       const decl = statement.declaration;
-      if (decl?.type === "FunctionDeclaration" && decl.id) exports.push({ name: decl.id.name, target: reference(decl.id, root) });
-      else if (decl?.type === "VariableDeclaration") {
-        for (const binding of decl.declarations) for (const name of patternNames(binding.id))
+      if (decl?.type === "FunctionDeclaration" && decl.id) {
+        exports.push({ name: decl.id.name, target: reference(decl.id, root) });
+        data.exportValue(decl.id.name);
+      } else if (decl?.type === "VariableDeclaration") {
+        for (const binding of decl.declarations) for (const name of patternNames(binding.id)) {
           exports.push({ name, target: reference({ type: "Identifier", name }, root) });
-      } else if (decl && "id" in decl && decl.id?.type === "Identifier") exports.push({ name: decl.id.name });
+          data.exportValue(name, lookup(root, name)?.data);
+        }
+      } else if (decl && "id" in decl && decl.id?.type === "Identifier") {
+        exports.push({ name: decl.id.name });
+        data.exportValue(decl.id.name);
+      }
       for (const spec of statement.specifiers) {
         if (spec.type === "ExportSpecifier" && spec.exportKind !== "type") {
           exports.push({ name: nameOf(spec.exported), target: statement.source ?
             { source: statement.source.value, name: nameOf(spec.local) } : reference(spec.local, root) });
-        } else if (spec.type === "ExportNamespaceSpecifier") exports.push({ name: nameOf(spec.exported) });
+          data.exportValue(nameOf(spec.exported), statement.source ? { source: statement.source.value, name: nameOf(spec.local) } :
+            spec.local.type === "Identifier" ? lookup(root, spec.local.name)?.data : undefined);
+        } else if (spec.type === "ExportNamespaceSpecifier") {
+          exports.push({ name: nameOf(spec.exported) }); data.exportValue(nameOf(spec.exported));
+        }
       }
     } else if (statement.type === "ExportAllDeclaration" && statement.exportKind !== "type") stars.push(statement.source.value);
   }
-  return { functions, exports, stars, calls: pending.map(({ caller, node, scope }) =>
+  return { functions, exports, stars, data: data.finish(unsafe, stars), calls: pending.map(({ caller, node, scope }) =>
     ({ caller, target: reference(node.callee, scope), line: lineOf(node), column: (node.loc?.start.column ?? 0) + 1 })) };
 }
 
@@ -265,20 +313,9 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
   // emitted-extension convention, and refuse ambiguous extensionless paths.
   // Do not change the existing import graph or infer tsconfig/package aliases.
   const workspacePaths = new Set(project.files.map(f => normalize(f.path)));
-  function modulePath(path: string, source: string): string | undefined {
-    if (!source.startsWith("./") && !source.startsWith("../")) return;
-    const base = posix.normalize(posix.join(posix.dirname(path), source));
-    if (workspacePaths.has(base)) return files.has(base) ? base : undefined;
-    const extensions = [".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"];
-    const emitted: Record<string, string[]> = { ".js": [".ts", ".tsx"], ".jsx": [".tsx"], ".mjs": [".mts"], ".cjs": [".cts"] };
-    const ext = posix.extname(base);
-    const candidates = ext in emitted ? emitted[ext].map(e => base.slice(0, -ext.length) + e) :
-      extensions.flatMap(e => [base + e, posix.join(base, "index" + e)]);
-    const matches = candidates.filter(p => workspacePaths.has(p));
-    return matches.length === 1 && files.has(matches[0]) ? matches[0] : undefined;
-  }
+  const parsedPaths = new Set(files.keys());
   const imports = new Map([...files].map(([path, f]) => [path, new Map(f.imports.map(i =>
-    [i.source, modulePath(path, i.source)]))]));
+    [i.source, relativeModulePath(path, i.source, workspacePaths, parsedPaths)]))]));
   const named = new Map([...files].map(([path, f]) => [path, new Map(f.callFacts!.exports.map(e => [e.name, e.target]))]));
   // undefined = unknown (including external/ambiguous), null = absent export.
   type Result = string | null | undefined;
