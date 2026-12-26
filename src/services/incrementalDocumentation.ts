@@ -3,12 +3,12 @@ import type { ApiOperation } from "./apiExplorer";
 import { createHash } from "node:crypto";
 import type { WorkspaceFile } from "../types";
 import type { FileAnalysis, ProjectAnalysis, SourceAnalyzer } from "../analyzer/sourceAnalyzer";
-import type { Flow } from "../analyzer/sourceFlows";
+import type { LanguageAnalysis } from "../analyzer/languageFlows";
 import type { LocalDocumentationFile } from "./localDocumentationModel";
 import { renderLocalFileDocumentationFromModel } from "./localFileDocumentation";
 
 // Increment when persisted parser, rendering or layout semantics change.
-export const INCREMENTAL_DOCUMENTATION_VERSION = "incremental-v3";
+export const INCREMENTAL_DOCUMENTATION_VERSION = "incremental-v4";
 export const INCREMENTAL_DOCUMENTATION_CACHE_FILE = ".documint-incremental-cache.json";
 const MAX_BYTES = 32 * 1024 * 1024;
 const MAX_LAYOUTS = 2048;
@@ -17,7 +17,7 @@ export interface CachedLayout { positions: Point[]; routes: Point[][] }
 interface FileRecord {
   key: string;
   analysis: FileAnalysis;
-  flows?: Flow[];
+  languageAnalysis?: LanguageAnalysis;
   apiContracts?: ApiOperation[];
   databaseFacts?: ErFacts;
   section?: { key: string; markdown: string };
@@ -113,16 +113,16 @@ export class IncrementalDocumentation {
     return markdown;
   }
 
-  async languageFlows(file: WorkspaceFile, parse: () => Promise<Flow[]>): Promise<Flow[]> {
+  async languageFlows(file: WorkspaceFile, parse: () => Promise<LanguageAnalysis>): Promise<LanguageAnalysis> {
     const record = this.files.get(file.path);
-    if (record?.key === sourceKey(file) && Array.isArray(record.flows)) {
+    if (record?.key === sourceKey(file) && Array.isArray(record.languageAnalysis?.flows) && record.languageAnalysis?.complexity) {
       this.stats.flowsReused++;
-      return clone(record.flows);
+      return clone(record.languageAnalysis!);
     }
-    const flows = await parse(); // failures are deliberately not cached
+    const result = await parse(); // failures are deliberately not cached
     this.stats.flowsParsed++;
-    if (record?.key === sourceKey(file)) { record.flows = clone(flows); this.dirty = true; }
-    return flows;
+    if (record?.key === sourceKey(file)) { record.languageAnalysis = clone(result); this.dirty = true; }
+    return result;
   }
 
   async apiContracts(file: WorkspaceFile, parse: () => Promise<ApiOperation[]>): Promise<ApiOperation[]> {

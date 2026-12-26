@@ -1,3 +1,5 @@
+import { analyzeBabelComplexity } from "./babelComplexity";
+import { unavailableComplexity, type ComplexityFacts } from "./complexity";
 import { collectCallFacts, type CallFacts } from "./jsCallGraph";
 import { functionFlow, type Flow } from "./sourceFlows";
 import { parse, type ParserOptions } from "@babel/parser";
@@ -31,9 +33,11 @@ export function analyzeJavaScriptLikeFile(file: WorkspaceFile): FileAnalysis {
 
   const flows: Flow[] = [];
   let callFacts: CallFacts | undefined;
+  let complexity: ComplexityFacts = unavailableComplexity("Incomplete or unsupported JavaScript/TypeScript syntax.");
   if (parsed) {
     // Do not publish call edges from recovered or incomplete syntax.
     if (parsed.end === file.content.length && !(parsed as t.File & { errors?: unknown[] }).errors?.length) {
+      complexity = analyzeBabelComplexity(parsed.program);
       try { callFacts = collectCallFacts(parsed.program, file.path); }
       catch (error) { if (!(error instanceof RangeError)) throw error; }
     }
@@ -56,6 +60,7 @@ export function analyzeJavaScriptLikeFile(file: WorkspaceFile): FileAnalysis {
   const uniqueFileSymbols = uniqueSymbols(symbols);
   return {
     ...(callFacts ? { callFacts } : {}),
+    complexity,
     ...(flows.length ? { flows } : {}),
     ...(parsed && parsed.end === file.content.length && !(parsed as t.File & { errors?: unknown[] }).errors?.length &&
       !parsed.program.directives.length && parsed.program.body.every(statement => {

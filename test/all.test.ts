@@ -39,6 +39,7 @@ import "./incrementalDocumentation.test";
 import "./apiExplorer.test";
 import "./databaseEr.test";
 import "./gitHistory.test";
+import "./complexity.test";
 import "./localDocumentationDocument.test";
 import "./localFailureFacts.test";
 import "./localDocumentationModel.test";

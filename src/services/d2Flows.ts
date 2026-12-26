@@ -1,3 +1,4 @@
+import { buildComplexityReport, type ComplexityReport } from "./complexityReport";
 import { buildDatabaseEr, databaseErCharts, type DatabaseEr } from "./databaseEr";
 import { buildApiExplorer, type ApiExplorer } from "./apiExplorer";
 import type { IncrementalDocumentation } from "./incrementalDocumentation";
@@ -27,6 +28,7 @@ export interface FlowReport {
   api?: ApiExplorer;
   database?: DatabaseEr;
   history?: import("./gitHistory").GitHistory;
+  complexity?: ComplexityReport;
 }
 
 function* projectCharts(project: ProjectAnalysis): Generator<Flow & { group: string }> {
@@ -146,6 +148,7 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
     report.database = await buildDatabaseEr(files, cancelled, incremental);
     const analysis = await analyzeLanguageFlows(project, files, cancelled, incremental);
     report.partial = analysis.partial;
+    report.complexity = buildComplexityReport(analysis.project);
     const omitted = Math.max(0, (analysis.project.callGraph?.entries.length ?? 0) - MAX_JOURNEYS);
     if (omitted) report.journeyOmitted = omitted;
     function* charts() {

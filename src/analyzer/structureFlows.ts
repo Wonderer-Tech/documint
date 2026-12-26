@@ -1,9 +1,10 @@
+import type { ComplexityFacts, RoutineComplexity } from "./complexity";
 import type { Node } from "web-tree-sitter";
 import type { Flow } from "./sourceFlows";
 import { analyzeJavaScriptLikeFile } from "./typescriptSourceAnalyzer";
 import { controlFlow, type Step } from "./flowGraph";
 
-export function scriptFlows(root: Node, path: string): Flow[] {
+export function scriptFlows(root: Node, path: string, complexity?: ComplexityFacts[]): Flow[] {
   const result: Flow[] = [];
   for (const script of root.descendantsOfType(["script_element", "element"])) {
     const tag = script.firstNamedChild;
@@ -15,10 +16,15 @@ export function scriptFlows(root: Node, path: string): Flow[] {
     const offset = body.startPosition.row;
     const content = body.text.replace(/^<!\[CDATA\[/,"").replace(/\]\]>$/,"");
     const parsed = analyzeJavaScriptLikeFile({ path: path + (/typescript/i.test(mime ?? "") ? ".ts" : ".js"), language: "javascript", content });
+    if (parsed.complexity && complexity) {
+      const relocate = (r: RoutineComplexity) => ({ ...r, line:r.line+offset, endLine:r.endLine+offset, sites:r.sites.map(s=>({...s,line:s.line+offset})) });
+      complexity.push({...parsed.complexity,routines:parsed.complexity.routines.map(relocate)});
+    }
     for (const flow of parsed.flows ?? []) {
+      if (result.length >= 100) break;
       const nodes = flow.nodes.map(n => ({ ...n, path, line: n.line + offset }));
       result.push({ ...flow, nodes, title: nodes[0].label + " · " + path + ":" + nodes[0].line });
-      if (result.length === 100) return result;
+      if (result.length >= 100) break;
     }
   }
   return result;
