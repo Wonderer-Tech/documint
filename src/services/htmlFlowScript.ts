@@ -408,6 +408,13 @@ export const flowScript = String.raw`
     if (index >= 0) picker.value = String(index);
     draw();
   }
+  document.addEventListener('documint:api-flow',event=>{
+    const index=event.detail?.index;
+    if (!Number.isInteger(index)||index<0||index>=charts.length) return;
+    journeyReturn=undefined;
+    search.value='';populate(index);
+    root.scrollIntoView({block:'start'});picker.focus({preventScroll:true});
+  });
   picker.onchange = () => { journeyReturn = undefined; draw(); };
   search.oninput = () => { journeyReturn = undefined; populate(-1); };
   for (const [path, id] of headings) {

@@ -1,3 +1,4 @@
+import type { ApiOperation } from "./apiExplorer";
 import { createHash } from "node:crypto";
 import type { WorkspaceFile } from "../types";
 import type { FileAnalysis, ProjectAnalysis, SourceAnalyzer } from "../analyzer/sourceAnalyzer";
@@ -6,7 +7,7 @@ import type { LocalDocumentationFile } from "./localDocumentationModel";
 import { renderLocalFileDocumentationFromModel } from "./localFileDocumentation";
 
 // Increment when persisted parser, rendering or layout semantics change.
-export const INCREMENTAL_DOCUMENTATION_VERSION = "incremental-v1";
+export const INCREMENTAL_DOCUMENTATION_VERSION = "incremental-v2";
 export const INCREMENTAL_DOCUMENTATION_CACHE_FILE = ".documint-incremental-cache.json";
 const MAX_BYTES = 32 * 1024 * 1024;
 const MAX_LAYOUTS = 2048;
@@ -16,6 +17,7 @@ interface FileRecord {
   key: string;
   analysis: FileAnalysis;
   flows?: Flow[];
+  apiContracts?: ApiOperation[];
   section?: { key: string; markdown: string };
 }
 interface Payload {
@@ -119,6 +121,14 @@ export class IncrementalDocumentation {
     this.stats.flowsParsed++;
     if (record?.key === sourceKey(file)) { record.flows = clone(flows); this.dirty = true; }
     return flows;
+  }
+
+  async apiContracts(file: WorkspaceFile, parse: () => Promise<ApiOperation[]>): Promise<ApiOperation[]> {
+    const record = this.files.get(file.path);
+    if (record?.key === sourceKey(file) && Array.isArray(record.apiContracts)) return clone(record.apiContracts);
+    const operations = await parse();
+    if (record?.key === sourceKey(file)) { record.apiContracts = clone(operations); this.dirty = true; }
+    return operations;
   }
 
   getLayout(topology: string, nodeCount: number, edgeCount: number): CachedLayout | undefined {

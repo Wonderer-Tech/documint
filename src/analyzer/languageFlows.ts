@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { Language } from "web-tree-sitter";
+import type { Language, Node } from "web-tree-sitter";
 import type { WorkspaceFile } from "../types";
 import type { ProjectAnalysis } from "./sourceAnalyzer";
 import type { Flow } from "./sourceFlows";
@@ -16,7 +16,7 @@ const structural = new Set(["css", "graphql", "html", "json", "prisma", "scss", 
 const cache = new Map<string,Promise<Language>>();
 let ready: Promise<void> | undefined;
 
-async function parseFile(file: WorkspaceFile, grammar: string): Promise<Flow[]> {
+export async function withLanguageTree<T>(file: WorkspaceFile, grammar: string, read: (root: Node) => T): Promise<T> {
   const load = createRequire(__filename);
   const dist = join(__dirname, "parsers");
   const packaged = existsSync(join(dist, "web-tree-sitter.cjs"));
@@ -35,19 +35,22 @@ async function parseFile(file: WorkspaceFile, grammar: string): Promise<Flow[]> 
     parser.setLanguage(language);
     const tree = parser.parse(file.content);
     if (!tree) throw new Error("Incomplete syntax tree");
-    try {
-      const root = tree.rootNode;
-      const flows = grammar === "sql" ? sqlFlows(file.content, file.path) :
-        treeFlows(root,file.path,file.language);
-      if (grammar === "html" || grammar === "xml") flows.push(...scriptFlows(root,file.path));
-      if (grammar === "xml") flows.push(...xsltFlows(root,file.path));
-      if (structural.has(grammar)) {
-        const structure = structureFlow(root,file.path,grammar);
-        if (structure) flows.push(structure);
-      }
-      return flows.slice(0,100);
-    } finally { tree.delete(); }
+    try { return read(tree.rootNode); } finally { tree.delete(); }
   } finally { parser.delete(); }
+}
+
+async function parseFile(file: WorkspaceFile, grammar: string): Promise<Flow[]> {
+  return withLanguageTree(file, grammar, root => {
+    const flows = grammar === "sql" ? sqlFlows(file.content, file.path) :
+      treeFlows(root,file.path,file.language);
+    if (grammar === "html" || grammar === "xml") flows.push(...scriptFlows(root,file.path));
+    if (grammar === "xml") flows.push(...xsltFlows(root,file.path));
+    if (structural.has(grammar)) {
+      const structure = structureFlow(root,file.path,grammar);
+      if (structure) flows.push(structure);
+    }
+    return flows.slice(0,100);
+  });
 }
 
 // This pass is HTML-only. Keep the source model, AI prompts, cache identity

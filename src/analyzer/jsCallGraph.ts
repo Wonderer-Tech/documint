@@ -1,3 +1,4 @@
+import { HTTP_METHODS, safeApiPattern, safeApiName, type ApiRouteRegistration, type ResolvedApiRoute, type ApiRouteFacts, type ApiRouter, type ApiRouterRef, type ApiHandlerEvidence, type ApiRequestLocation, type ApiResponseEvidence } from "./apiEvidence";
 import { DataCollector, type DataFacts } from "./jsDataFlow";
 import { relativeModulePath } from "./jsModuleResolution";
 import { VISITOR_KEYS } from "@babel/types";
@@ -11,10 +12,12 @@ export interface JourneyEntry {
   id: string; kind: "route" | "jsx" | "dom" | "module" | "export";
   label: string; path: string; line: number; column: number;
   targets: { id: string; label: string }[]; unresolved: number;
+  api?: ResolvedApiRoute;
 }
 interface EntryFact {
   kind: "route" | "jsx" | "dom" | "export"; label: string; line: number; column: number;
   targets: { target?: Reference; label: string }[];
+  api?: ApiRouteRegistration;
 }
 export interface CallFacts {
   functions: CallFunction[];
@@ -23,6 +26,7 @@ export interface CallFacts {
   stars: string[];
   data?: DataFacts;
   entries: EntryFact[];
+  api?: ApiRouteFacts;
 }
 export interface CallGraph {
   functions: CallFunction[];
@@ -93,6 +97,8 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
   const data = new DataCollector<Scope>(path, (scope, name) => lookup(scope, name)?.data);
   const functions: CallFunction[] = [];
   const ids = new Map<t.Node, string>();
+  const apiParameters = new Map<string, { request?: Binding; response?: Binding }>();
+  const apiMembers: { caller: string; node: t.MemberExpression | t.OptionalMemberExpression; scope: Scope }[] = [];
   const pending: { caller: string; node: t.CallExpression | t.OptionalCallExpression; scope: Scope }[] = [];
   const jsxHandlers: { node: t.JSXAttribute; scope: Scope }[] = [];
   const receiverWrites: { node: t.Node; scope: Scope }[] = [];
@@ -147,6 +153,15 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
         if (param.type === "AssignmentPattern") data.assign(param.right, parameters, id, targets, param, "default value");
       }
       data.signature(id, slots, rest, !!node.generator, !!node.async);
+      // Express uses positional request/response parameters. Keep lexical
+      // binding identities; do not infer meaning from parameter names.
+      const actual = node.params.filter(p => !(p.type === "Identifier" && p.name === "this"));
+      const offset = actual.length === 4 ? 1 : 0;
+      const parameter = (index: number) => {
+        const param = actual[index];
+        return param?.type === "Identifier" ? parameters.bindings.get(param.name) : undefined;
+      };
+      if (actual.length <= 4) apiParameters.set(id, { request: parameter(offset), response: parameter(offset + 1) });
       for (const param of node.params) visit(param, parameters, id, node);
       // Body var bindings must not shadow default parameter initializers.
       const body = scopeOf(parameters, true);
@@ -243,6 +258,8 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
         receiverWrites.push({ node: target.object, scope });
     }
     if (node.type === "WithStatement") unsafe = true;
+    if (node.type === "MemberExpression" || node.type === "OptionalMemberExpression")
+      apiMembers.push({ caller, node, scope });
     if (node.type === "CallExpression" || node.type === "OptionalCallExpression") {
       if (node.callee.type === "Identifier" && node.callee.name === "eval") unsafe = true;
       pending.push({ caller, node, scope });
@@ -283,8 +300,9 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
     return target && !("namespace" in target) ? target : undefined;
   };
   const entries: EntryFact[] = [];
-  const addEntry = (kind: EntryFact["kind"], label: string, node: t.Node, targets: EntryFact["targets"]) =>
-    entries.push({ kind, label, line: lineOf(node), column: (node.loc?.start.column ?? 0) + 1, targets });
+  const addEntry = (kind: EntryFact["kind"], label: string, node: t.Node, targets: EntryFact["targets"], api?: ApiRouteRegistration) =>
+    entries.push({ kind, label, line: lineOf(node), column: (node.loc?.start.column ?? 0) + 1, targets, ...(api ? { api } : {}) });
+  const api: ApiRouteFacts = { handlers: [], mounts: [], exports: [] };
   // Recognize only immutable receivers constructed by an exact Express ESM
   // import. Arbitrary objects named router/app are not framework evidence.
   function expressReceiver(node: t.Node, scope: Scope, seen = new Set<Binding>()): Binding | undefined {
@@ -326,22 +344,162 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
   }
   if (!unsafe) {
     const invalidReceivers = new Set(receiverWrites.map(w => expressReceiver(w.node, w.scope)).filter(Boolean));
+    function routerInfo(binding: Binding): ApiRouter {
+      const init = unwrap(binding.alias!.node);
+      const callee = init.type === "CallExpression" ? reference(init.callee, binding.alias!.scope) : undefined;
+      return { id: path + ":router:" + init.start,
+        kind: callee && "source" in callee && callee.name === "default" ? "app" : "router" };
+    }
+    function routerRef(node: t.Node, scope: Scope): ApiRouterRef | undefined {
+      const local = expressReceiver(node, scope);
+      if (local) return invalidReceivers.has(local) ? undefined : { id: routerInfo(local).id };
+      const ref = reference(node, scope);
+      return ref && "source" in ref ? ref : undefined;
+    }
+    function literal(node: t.Node | null | undefined): string | undefined {
+      if (node?.type === "StringLiteral") return node.value;
+      if (node?.type === "TemplateLiteral" && !node.expressions.length) return node.quasis[0]?.value.cooked ?? undefined;
+    }
     for (const { node, scope } of pending) {
       if (node.type !== "CallExpression" || node.callee.type !== "MemberExpression" ||
           node.callee.computed || node.callee.property.type !== "Identifier") continue;
       const method = node.callee.property.name;
-      if (!["get", "post", "put", "patch", "delete", "options", "head", "all"].includes(method)) continue;
-      const receiver = expressReceiver(node.callee.object, scope);
+      let receiver = expressReceiver(node.callee.object, scope);
+      let route = node.arguments[0];
+      let targets = node.arguments.slice(1);
+      // Explicit chained route builder: app.route("/path").get(handler).
+      // Do not guess aliases of route builders or arbitrary method chains.
+      const builder = node.callee.object;
+      if (!receiver && builder.type === "CallExpression" && builder.callee.type === "MemberExpression" &&
+          !builder.callee.computed && builder.callee.property.type === "Identifier" && builder.callee.property.name === "route") {
+        receiver = expressReceiver(builder.callee.object, scope);
+        route = builder.arguments[0]; targets = node.arguments;
+      }
       if (!receiver || invalidReceivers.has(receiver)) continue;
-      const route = node.arguments[0];
-      if (route?.type !== "StringLiteral" && !(route?.type === "TemplateLiteral" && !route.expressions.length)) continue;
-      if (node.arguments.length < 2) continue;
-      // Path literals are not copied into documentation; source link shows
-      // the exact registration. Preserve positions without guessing arrays.
-      addEntry("route", "Express " + method.toUpperCase(), node, node.arguments.slice(1).map((arg, i) => ({
+      const router = routerInfo(receiver);
+      if (method === "use" && builder.type !== "CallExpression") {
+        const first = node.arguments[0];
+        const prefix = literal(first);
+        const mountPath = prefix === undefined ? "/" : safeApiPattern(prefix);
+        if (!mountPath || (prefix === undefined && node.arguments.length !== 1)) continue;
+        for (const arg of prefix === undefined ? node.arguments : node.arguments.slice(1)) {
+          const child = routerRef(arg, scope);
+          if (child) api.mounts.push({ parent: router, child, prefix: mountPath, line: lineOf(node) });
+        }
+        continue;
+      }
+      if (!HTTP_METHODS.includes(method.toUpperCase() as ApiRouteRegistration["method"]) || method !== method.toLowerCase() ||
+          !targets.length || !route || route.type === "SpreadElement" || route.type === "ArgumentPlaceholder") continue;
+      const registration: ApiRouteRegistration = { method: method.toUpperCase() as ApiRouteRegistration["method"],
+        pattern: safeApiPattern(literal(route)), router };
+      addEntry("route", "Express " + method.toUpperCase(), node, targets.map((arg, i) => ({
         target: arg.type === "SpreadElement" || arg.type === "ArgumentPlaceholder" ? undefined : reference(arg, scope),
         label: "handler " + (i + 1),
-      })));
+      })), registration);
+    }
+    // Explicit ESM router exports; an imported function or unrelated object
+    // is never treated as a router unless its defining export is proven.
+    for (const statement of program.body) {
+      if (statement.type === "ExportDefaultDeclaration") {
+        const router = routerRef(statement.declaration, root);
+        if (router) api.exports.push({ name: "default", router });
+      } else if (statement.type === "ExportNamedDeclaration" && statement.exportKind !== "type") {
+        if (statement.declaration?.type === "VariableDeclaration") for (const d of statement.declaration.declarations) {
+          if (d.id.type !== "Identifier") continue;
+          const router = routerRef(d.id, root);
+          if (router) api.exports.push({ name: d.id.name, router });
+        }
+        for (const spec of statement.specifiers) if (spec.type === "ExportSpecifier" && spec.exportKind !== "type") {
+          const router = statement.source ? { source: statement.source.value, name: nameOf(spec.local) } : routerRef(spec.local, root);
+          if (router) api.exports.push({ name: nameOf(spec.exported), router });
+        }
+      }
+    }
+
+    function parameterBinding(node: t.Node, scope: Scope, seen = new Set<Binding>()): Binding | undefined {
+      node = unwrap(node);
+      if (node.type !== "Identifier") return;
+      const binding = lookup(scope, node.name);
+      if (!binding || binding.written || seen.has(binding) || seen.size >= 128) return;
+      if (binding.alias) { seen.add(binding); return parameterBinding(binding.alias.node, binding.alias.scope, seen); }
+      return binding;
+    }
+    const invalidParameters = new Set(receiverWrites.map(w => parameterBinding(w.node, w.scope)).filter(Boolean));
+    const access = (node: t.MemberExpression | t.OptionalMemberExpression) => safeApiName(
+      !node.computed && node.property.type === "Identifier" ? node.property.name :
+        node.computed && node.property.type === "StringLiteral" ? node.property.value : undefined);
+    const requestLocations = new Map<string, ApiRequestLocation>([["params","path"],["query","query"],["body","body"],
+      ["headers","header"],["cookies","cookie"],["signedCookies","cookie"],["file","file"],["files","file"]]);
+    const handlerFacts = new Map<string, ApiHandlerEvidence>();
+    const handler = (id: string) => {
+      let facts = handlerFacts.get(id);
+      if (!facts) { facts = { id, request: [], responses: [] }; handlerFacts.set(id, facts); }
+      return facts;
+    };
+    const matches = (node: t.Node, scope: Scope, binding?: Binding) => !!binding && !invalidParameters.has(binding) &&
+      parameterBinding(node, scope) === binding;
+    for (const { caller, node, scope } of apiMembers) {
+      const params = apiParameters.get(caller);
+      if (!params?.request) continue;
+      let location: ApiRequestLocation | undefined, name: string | undefined;
+      if (matches(node.object, scope, params.request)) location = requestLocations.get(access(node) ?? "");
+      else if ((node.object.type === "MemberExpression" || node.object.type === "OptionalMemberExpression") &&
+          matches(node.object.object, scope, params.request)) {
+        location = requestLocations.get(access(node.object) ?? "");
+        name = access(node);
+      }
+      if (location) handler(caller).request.push({ location, name, line: lineOf(node) });
+    }
+    const statusCode = (node: t.Node | undefined) => node?.type === "NumericLiteral" &&
+      Number.isInteger(node.value) && node.value >= 100 && node.value <= 599 ? String(node.value) : undefined;
+    function responseReceiver(node: t.Node, scope: Scope, response: Binding | undefined, depth = 0): { status?: string } | undefined {
+      if (matches(node, scope, response)) return {};
+      if (depth > 8 || node.type !== "CallExpression" || node.callee.type !== "MemberExpression" || access(node.callee) !== "status") return;
+      const parent = responseReceiver(node.callee.object, scope, response, depth + 1);
+      return parent ? { status: statusCode(node.arguments[0]) } : undefined;
+    }
+    const valueType = (node: t.Node | undefined): string | undefined => {
+      switch (node?.type) {
+        case "StringLiteral": case "TemplateLiteral": return "string";
+        case "NumericLiteral": return "number";
+        case "BooleanLiteral": return "boolean";
+        case "NullLiteral": return "null";
+        case "ArrayExpression": return "array";
+        case "ObjectExpression": return "object";
+      }
+    };
+    for (const { caller, node, scope } of pending) {
+      const params = apiParameters.get(caller);
+      if (!params || (node.callee.type !== "MemberExpression" && node.callee.type !== "OptionalMemberExpression")) continue;
+      const method = access(node.callee);
+      if (method && ["get","header"].includes(method) && matches(node.callee.object, scope, params.request)) {
+        const name = safeApiName(literal(node.arguments[0]));
+        if (name) handler(caller).request.push({ location: "header", name, line: lineOf(node) });
+      }
+      const response = responseReceiver(node.callee.object, scope, params.response);
+      if (!response || !method || !["json","send","sendStatus","end","redirect","render"].includes(method)) continue;
+      const arg = node.arguments[0];
+      const result: ApiResponseEvidence = { method, status: method === "sendStatus" ? statusCode(arg) : response.status, line: lineOf(node) };
+      if (method === "json" || method === "send") {
+        result.type = valueType(arg);
+        if (arg?.type === "ObjectExpression") result.fields = arg.properties.flatMap(prop => {
+          if (prop.type !== "ObjectProperty" || prop.computed) return [];
+          const name = safeApiName(prop.key.type === "Identifier" ? prop.key.name : prop.key.type === "StringLiteral" ? prop.key.value : undefined);
+          return name ? [{ name, type: valueType(prop.value) }] : [];
+        });
+      }
+      handler(caller).responses.push(result);
+    }
+    for (const facts of handlerFacts.values()) {
+      const specific = new Set(facts.request.filter(r => r.name).map(r => r.location));
+      const unique = new Map<string, typeof facts.request[number]>();
+      for (const entry of facts.request) {
+        if (!entry.name && specific.has(entry.location)) continue;
+        const key = JSON.stringify([entry.location, entry.name]);
+        if (!unique.has(key)) unique.set(key, entry);
+      }
+      facts.request = [...unique.values()];
+      api.handlers.push(facts);
     }
     const invalidDom = new Set(receiverWrites.map(w => domReceiver(w.node, w.scope)).filter(Boolean));
     const browserEvents = new Set(["submit", "click", "change", "input", "reset", "keydown", "keyup",
@@ -423,7 +581,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
       }
     }
   }
-  return { functions, exports, stars, entries, data: data.finish(unsafe, stars), calls: pending.map(({ caller, node, scope }) =>
+  return { functions, exports, stars, entries, api, data: data.finish(unsafe, stars), calls: pending.map(({ caller, node, scope }) =>
     ({ caller, target: reference(node.callee, scope), line: lineOf(node), column: (node.loc?.start.column ?? 0) + 1 })) };
 }
 
@@ -496,7 +654,8 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
     if (fact.kind === "export" && !targets.length) continue;
     entries.push({ id: JSON.stringify([path, fact.kind, fact.line, fact.column, index]),
       kind: fact.kind, label: fact.label, path: file.path, line: fact.line, column: fact.column,
-      targets, unresolved: fact.targets.length - targets.length });
+      targets, unresolved: fact.targets.length - targets.length,
+      ...(fact.api ? { api: { ...fact.api, handlers: fact.targets.map(t => ({ label: t.label, id: resolved(path, t.target) || undefined })) } } : {}) });
   }
   // Actual top-level resolved invocation evidence, not a filename heuristic.
   const moduleIds = new Set(functions.filter(f => f.name === "(module)" && f.id === f.path + ":module").map(f => f.id));

@@ -36,6 +36,7 @@ import "./localBuildFacts.test";
 import "./localDataModelFacts.test";
 import "./localDocumentationCache.test";
 import "./incrementalDocumentation.test";
+import "./apiExplorer.test";
 import "./localDocumentationDocument.test";
 import "./localFailureFacts.test";
 import "./localDocumentationModel.test";

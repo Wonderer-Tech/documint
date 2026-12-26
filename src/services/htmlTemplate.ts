@@ -1,3 +1,4 @@
+import { apiExplorerFragments } from "./htmlApiExplorer";
 import { flowFragments } from "./htmlFlows";
 import { randomBytes } from "crypto";
 import { buildHtmlBaseScript } from "./htmlBaseScript";
@@ -62,6 +63,7 @@ export function generateHtmlTemplate(options: HtmlTemplateOptions): string {
     scriptNonce,
   );
   const flows = flowFragments(options.flows, scriptNonce);
+  const apiExplorer = apiExplorerFragments(options.flows, scriptNonce);
   const mindMap = renderMindMapFragments(options.mindMap, scriptNonce);
   const {
     highlightThemeLink,
@@ -117,6 +119,7 @@ ${HTML_BASE_STYLES}
     ${READER_STYLES}
     ${localCodeMap.styles}
     ${flows.styles}
+    ${apiExplorer.styles}
     ${mindMap.styles}
   </style>
 </head>
@@ -160,7 +163,7 @@ ${HTML_BASE_STYLES}
         <input class="sidebar-filter" id="sidebarFilter" type="search" placeholder="Filter sections..." autocomplete="off" spellcheck="false">
       </div>
       <div class="sidebar-label legacy-hidden">Contents</div>
-      <nav class="toc-nav" id="tocNav">${flows.toc}${localCodeMapToc}${mindMap.tocHtml}${options.tocHtml}</nav>
+      <nav class="toc-nav" id="tocNav">${apiExplorer.toc}${flows.toc}${localCodeMapToc}${mindMap.tocHtml}${options.tocHtml}</nav>
     </div>
   </aside>
 
@@ -168,6 +171,7 @@ ${HTML_BASE_STYLES}
     <header class="client-heading">
       <div class="client-name-highlight">${safeProjectName}</div>
     </header>
+    ${apiExplorer.markup}
     ${flows.markup}
     <div class="stats-banner">${statsHtml}</div>
     ${localCodeMap.markup}
@@ -198,6 +202,7 @@ ${buildHtmlBaseScript({ highlightThemeDark, highlightThemeLight })}
   ${localCodeMap.script}
   ${mindMap.script}
   ${flows.script}
+  ${apiExplorer.script}
   <footer class="doc-footer">
     <div class="doc-footer-inner">
       ${footerLogoHtml}

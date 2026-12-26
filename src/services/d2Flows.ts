@@ -1,3 +1,4 @@
+import { buildApiExplorer, type ApiExplorer } from "./apiExplorer";
 import type { IncrementalDocumentation } from "./incrementalDocumentation";
 import { buildImpactIndex, type ImpactIndex } from "./changeImpact";
 import { featureJourneyCharts, MAX_JOURNEYS } from "./featureJourneyCharts";
@@ -22,6 +23,7 @@ export interface FlowReport {
   partial: boolean;
   impact?: ImpactIndex;
   journeyOmitted?: number;
+  api?: ApiExplorer;
 }
 
 function* projectCharts(project: ProjectAnalysis): Generator<Flow & { group: string }> {
@@ -136,6 +138,8 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
   const cache = new Map<string, number>();
   let engine: D2 | undefined;
   try {
+    const api = await buildApiExplorer(project, files, cancelled, incremental);
+    report.api = api;
     const analysis = await analyzeLanguageFlows(project, files, cancelled, incremental);
     report.partial = analysis.partial;
     const omitted = Math.max(0, (analysis.project.callGraph?.entries.length ?? 0) - MAX_JOURNEYS);
