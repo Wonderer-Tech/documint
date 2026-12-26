@@ -1,3 +1,4 @@
+import {codeSearchFragments} from "./htmlCodeSearch";
 import {architectureFragments} from "./htmlArchitectureComparison";
 import {coverageFragments} from "./htmlCoverage";
 import { securityFragments } from "./htmlSecurity";
@@ -71,6 +72,7 @@ export function generateHtmlTemplate(options: HtmlTemplateOptions): string {
     scriptNonce,
   );
   const flows = flowFragments(options.flows, scriptNonce);
+  const codeSearch = codeSearchFragments(options.flows, scriptNonce);
   const architecture = architectureFragments(options.flows, scriptNonce);
   const coverage = coverageFragments(options.flows, scriptNonce);
   const security = securityFragments(options.flows, scriptNonce);
@@ -144,6 +146,7 @@ ${HTML_BASE_STYLES}
     ${security.styles}
     ${coverage.styles}
     ${architecture.styles}
+    ${codeSearch.styles}
     ${mindMap.styles}
   </style>
 </head>
@@ -187,7 +190,7 @@ ${HTML_BASE_STYLES}
         <input class="sidebar-filter" id="sidebarFilter" type="search" placeholder="Filter sections..." autocomplete="off" spellcheck="false">
       </div>
       <div class="sidebar-label legacy-hidden">Contents</div>
-      <nav class="toc-nav" id="tocNav">${apiExplorer.toc}${er.toc}${history.toc}${architecture.toc}${complexity.toc}${deadCode.toc}${cycles.toc}${security.toc}${coverage.toc}${flows.toc}${localCodeMapToc}${mindMap.tocHtml}${options.tocHtml}</nav>
+      <nav class="toc-nav" id="tocNav">${codeSearch.toc}${apiExplorer.toc}${er.toc}${history.toc}${architecture.toc}${complexity.toc}${deadCode.toc}${cycles.toc}${security.toc}${coverage.toc}${flows.toc}${localCodeMapToc}${mindMap.tocHtml}${options.tocHtml}</nav>
     </div>
   </aside>
 
@@ -195,6 +198,7 @@ ${HTML_BASE_STYLES}
     <header class="client-heading">
       <div class="client-name-highlight">${safeProjectName}</div>
     </header>
+    ${codeSearch.markup}
     ${apiExplorer.markup}
     ${er.markup}
     ${history.markup}
@@ -238,6 +242,7 @@ ${buildHtmlBaseScript({ highlightThemeDark, highlightThemeLight })}
   ${er.script}
   ${history.script}
   ${architecture.script}
+  ${codeSearch.script}
   ${complexity.script}
   ${deadCode.script}
   ${cycles.script}

@@ -1,3 +1,4 @@
+import type {CodeSearchFacts} from "./codeSearchFacts";
 import type { SecurityFacts } from "./securityFacts";
 import type { DeadFacts } from "./deadCode";
 import type { ComplexityFacts, RoutineComplexity } from "./complexity";
@@ -6,7 +7,7 @@ import type { Flow } from "./sourceFlows";
 import { analyzeJavaScriptLikeFile } from "./typescriptSourceAnalyzer";
 import { controlFlow, type Step } from "./flowGraph";
 
-export function scriptFlows(root: Node, path: string, complexity?: ComplexityFacts[], deadCode?: DeadFacts[], security?:SecurityFacts[]): Flow[] {
+export function scriptFlows(root: Node, path: string, complexity?: ComplexityFacts[], deadCode?: DeadFacts[], security?:SecurityFacts[],search?:CodeSearchFacts[]): Flow[] {
   const result: Flow[] = [];
   for (const script of root.descendantsOfType(["script_element", "element"])) {
     const tag = script.firstNamedChild;
@@ -18,6 +19,7 @@ export function scriptFlows(root: Node, path: string, complexity?: ComplexityFac
     const offset = body.startPosition.row;
     const content = body.text.replace(/^<!\[CDATA\[/,"").replace(/\]\]>$/,"");
     const parsed = analyzeJavaScriptLikeFile({ path: path + (/typescript/i.test(mime ?? "") ? ".ts" : ".js"), language: "javascript", content });
+    if(parsed.searchFacts&&search)search.push({...parsed.searchFacts,sites:parsed.searchFacts.sites.map(([name,line])=>[name,line+offset])});
     if (parsed.complexity && complexity) {
       const relocate = (r: RoutineComplexity) => ({ ...r, line:r.line+offset, endLine:r.endLine+offset, sites:r.sites.map(s=>({...s,line:s.line+offset})) });
       complexity.push({...parsed.complexity,routines:parsed.complexity.routines.map(relocate)});

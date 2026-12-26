@@ -15,6 +15,7 @@ import "./circularDependencies.test";
 import "./securityVisualization.test";
 import "./testCoverage.test";
 import "./architectureComparison.test";
+import "./codeSearch.test";
 import "./languageFlows.test";
 import "./contextOutputBudget.test";
 import "./contextWindowPolicy.test";

@@ -55,6 +55,7 @@ export interface FileAnalysis {
   dependencyFacts?: import("./dependencyFacts").DependencyFacts;
   deadCode?: import("./deadCode").DeadFacts;
   complexity?: import("./complexity").ComplexityFacts;
+  searchFacts?: import("./codeSearchFacts").CodeSearchFacts;
   declarationsOnly?: boolean;
   path: string;
   language: string;

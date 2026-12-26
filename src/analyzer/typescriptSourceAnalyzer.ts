@@ -1,3 +1,4 @@
+import {CodeSearchCollector,unavailableCodeSearch} from "./codeSearchFacts";
 import { emptySecurity, type SecurityFacts } from "./securityFacts";
 import type { DependencyFacts } from "./dependencyFacts";
 import { deadUnavailable, type DeadFacts } from "./deadCode";
@@ -34,6 +35,8 @@ export function analyzeJavaScriptLikeFile(file: WorkspaceFile): FileAnalysis {
   const symbols: SourceSymbol[] = [];
   const environment = new Set<string>();
   let documentationSource=file.content;
+  let searchCollector=new CodeSearchCollector();
+  const complete=!!parsed&&parsed.end===file.content.length&&!(parsed as t.File & {errors?:unknown[]}).errors?.length;
 
   const flows: Flow[] = [];
   let callFacts: CallFacts | undefined;
@@ -45,6 +48,7 @@ export function analyzeJavaScriptLikeFile(file: WorkspaceFile): FileAnalysis {
     // Do not publish call edges from recovered or incomplete syntax.
     if (parsed.end === file.content.length && !(parsed as t.File & { errors?: unknown[] }).errors?.length) {
       complexity = analyzeBabelComplexity(parsed.program);
+      searchCollector=new CodeSearchCollector(complexity.routines);
       try { const { deadCode: facts, dependencyFacts: dependencies, securityFacts: security, securityRedactions, ...calls } = collectCallFacts(parsed.program, file.path); callFacts = calls; deadCode = facts; dependencyFacts = dependencies; securityFacts = security; documentationSource=maskCredentialLiterals(file.content,securityRedactions); }
       catch (error) { if (!(error instanceof RangeError)) throw error; }
     }
@@ -55,6 +59,7 @@ export function analyzeJavaScriptLikeFile(file: WorkspaceFile): FileAnalysis {
       collectTopLevelSymbols(statement, documentationSource, symbols, explicitExportNames);
     }
     visitNodes(parsed.program, (node, parent) => {
+      if(complete&&(node.type==="Identifier"||node.type==="JSXIdentifier"))searchCollector.add(node.name,node.loc?.start.line??1);
       if (flows.length < 100) {
         const flow = functionFlow(node, parent, file.path);
         if (flow) flows.push(flow);
@@ -68,6 +73,7 @@ export function analyzeJavaScriptLikeFile(file: WorkspaceFile): FileAnalysis {
   return {
     ...(callFacts ? { callFacts } : {}),
     complexity,
+    searchFacts:complete?{...searchCollector.facts,...(complexity.omitted?{partial:true}:{})}:unavailableCodeSearch(),
     deadCode,
     securityFacts,
     ...(dependencyFacts ? { dependencyFacts } : {}),

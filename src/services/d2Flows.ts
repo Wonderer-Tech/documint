@@ -1,3 +1,4 @@
+import {buildCodeSearchIndex,type CodeSearchIndex} from "./codeSearch";
 import {buildArchitectureReport,architectureComparisonCharts,type ArchitectureReport} from "./architectureReport";
 import type {ArchitectureInputs} from "./architectureInputs";
 import {buildCoverageReport,coverageCharts,type CoverageInputs,type CoverageReport} from "./coverageReport";
@@ -39,6 +40,7 @@ export interface FlowReport {
   security?:SecurityReport;
   coverage?:CoverageReport;
   architectureComparison?:ArchitectureReport;
+  codeSearch?:CodeSearchIndex;
 }
 
 function* projectCharts(project: ProjectAnalysis): Generator<Flow & { group: string }> {
@@ -134,6 +136,7 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
     report.database = await buildDatabaseEr(files, cancelled, incremental);
     const analysis = await analyzeLanguageFlows(project, files, cancelled, incremental);
     report.partial = analysis.partial;
+    report.codeSearch=buildCodeSearchIndex(analysis.project,api,report.database,cancelled);
     report.complexity = buildComplexityReport(analysis.project);
     report.deadCode = buildDeadCodeReport(analysis.project);
     report.cycles = buildCircularDependencyReport(project);

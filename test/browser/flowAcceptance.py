@@ -18,6 +18,18 @@ with sync_playwright() as playwright:
     def control(name):
         return panel.locator(f'[data-df="{name}"]')
 
+    code_search = page.locator("#dm-code-search")
+    code_search.locator('[data-cs="query"]').fill("where is form submission handled")
+    code_search.locator('[data-cs="kind"]').select_option("function")
+    expect(code_search.locator('[data-cs="results"]')).to_contain_text("submitForm")
+    code_search.locator('[data-cs="query"]').fill("submitForm")
+    code_search.get_by_role("button", name="Search", exact=True).click()
+    expect(code_search.locator('[data-cs="detail"]')).to_contain_text("submitForm")
+    code_search.get_by_role("button", name="Open Execution").click()
+    expect(control("detail")).to_have_text("submitForm")
+    code_search.get_by_role("button", name="Clear", exact=True).click()
+    expect(code_search.locator('[data-cs="results"] button')).to_have_count(0)
+
     architecture = page.locator("#dm-architecture-compare")
     expect(architecture.locator('[data-ac="revisions"]')).to_contain_text("a" * 40)
     architecture.locator('[data-ac="kind"]').select_option("file")
