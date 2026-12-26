@@ -8,7 +8,6 @@ import {
 import { DOCUMINT_OUTPUT_DIRECTORY } from "../outputDirectory";
 
 const MARKER_FILE = ".documint-generation-cache-key.json";
-const DOCUMENTATION_CACHE_FILE = ".documint-cache.json";
 
 export interface GenerationCachePreparation {
   cacheReset: boolean;
@@ -17,7 +16,8 @@ export interface GenerationCachePreparation {
 
 /**
  * Checks whether generated documentation cache is compatible with this run and
- * clears stale file-documentation cache when required. The compatibility marker
+ * reports settings changes. Each semantic entry is keyed by effective settings;
+ * do not delete successful checkpoints when the last completed output differs. The compatibility marker
  * is deliberately NOT updated here: callers must commit the prepared identity
  * only after generation and output sanitization complete successfully.
  */
@@ -28,7 +28,6 @@ export async function prepareGenerationCacheCompatibility(
   const serializedIdentity = buildSerializedIdentity(workspaceFolder, input);
   const docsFolder = vscode.Uri.joinPath(workspaceFolder.uri, DOCUMINT_OUTPUT_DIRECTORY);
   const markerUri = vscode.Uri.joinPath(docsFolder, MARKER_FILE);
-  const cacheUri = vscode.Uri.joinPath(docsFolder, DOCUMENTATION_CACHE_FILE);
 
   let previous: string | undefined;
   try {
@@ -40,15 +39,6 @@ export async function prepareGenerationCacheCompatibility(
 
   if (previous === serializedIdentity) {
     return { cacheReset: false, serializedIdentity };
-  }
-
-  try {
-    await vscode.workspace.fs.delete(cacheUri, {
-      recursive: false,
-      useTrash: false,
-    });
-  } catch {
-    // Cache is optional; missing cache is expected on the first run.
   }
 
   return { cacheReset: true, serializedIdentity };

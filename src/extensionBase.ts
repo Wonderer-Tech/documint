@@ -1,3 +1,4 @@
+import { INCREMENTAL_DOCUMENTATION_CACHE_FILE } from "./services/incrementalDocumentation";
 import * as vscode from "vscode";
 import { getDocuMintConfiguration, affectsDocuMintConfiguration } from "./config/configuration";
 import { SidebarProvider } from "./views/sidebarProvider";
@@ -401,7 +402,7 @@ export function activate(context: vscode.ExtensionContext) {
       );
       if (cachePreparation.cacheReset) {
         sidebarProvider.addLogEntry(
-          "Generation settings changed; regenerated documentation cache will be used.",
+          "Generation settings changed; only compatible semantic notes will be reused.",
           "info",
         );
       }
@@ -527,6 +528,7 @@ export function activate(context: vscode.ExtensionContext) {
       ".documint-visual-cache.json",
       ".documint-generation-cache-key.json",
       LOCAL_DOCUMENTATION_CACHE_FILE,
+      INCREMENTAL_DOCUMENTATION_CACHE_FILE,
       ".documint-mind-map-cache.json",
     ];
     let deletedCount = 0;

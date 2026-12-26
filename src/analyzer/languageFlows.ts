@@ -52,7 +52,7 @@ async function parseFile(file: WorkspaceFile, grammar: string): Promise<Flow[]> 
 
 // This pass is HTML-only. Keep the source model, AI prompts, cache identity
 // and Project Map independent of parser availability and visual layout.
-export async function analyzeLanguageFlows(project: ProjectAnalysis, files: WorkspaceFile[], cancelled: () => boolean) {
+export async function analyzeLanguageFlows(project: ProjectAnalysis, files: WorkspaceFile[], cancelled: () => boolean, incremental?: { languageFlows(file: WorkspaceFile, parse: () => Promise<Flow[]>): Promise<Flow[]> }) {
   const inputs = new Map(files.map(file => [file.path, file]));
   const analyzed = [];
   let partial = false;
@@ -65,7 +65,7 @@ export async function analyzeLanguageFlows(project: ProjectAnalysis, files: Work
     const grammar = file.language === "csharp" ? "c_sharp" : file.language === "shell" ? "bash" : file.language;
     if (source && (repomix.has(grammar) || lumis.has(grammar))) {
       try {
-        analyzed.push({ ...file, flows: await parseFile(source, grammar) });
+        analyzed.push({ ...file, flows: await (incremental ? incremental.languageFlows(source, () => parseFile(source, grammar)) : parseFile(source, grammar)) });
         continue;
       } catch (error) {
         console.warn("[DocuMint] Flow analysis unavailable for " + grammar,

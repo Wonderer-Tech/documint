@@ -27,6 +27,7 @@ export interface LocalDocumentationDocument {
 export interface LocalDocumentationDocumentOptions {
   flows?: import("./d2Flows").FlowReport;
   mindMap?: boolean;
+  renderFile?: typeof renderLocalFileDocumentationFromModel;
   readme?: string;
   makefile?: string;
   dockerfile?: string;
@@ -66,7 +67,7 @@ export function buildLocalDocumentationDocument(
     renderLocalArchitectureDocumentationFromModel(model);
   const htmlArchitecture = "";
   const fileSections = model.files.map((file) =>
-    renderLocalFileDocumentationFromModel(file),
+    (options.renderFile ?? renderLocalFileDocumentationFromModel)(file),
   );
   const markdown = assembleDocumentMarkdown(
     markdownOverview,

@@ -50,8 +50,8 @@ export class SourceAnalyzer extends BaseSourceAnalyzer {
     return analyzeJavaScriptLikeFile(file);
   }
 
-  analyzeProject(files: WorkspaceFile[]): ProjectAnalysis {
-    const project = super.analyzeProject(files);
+  analyzeProject(files: WorkspaceFile[], analyzeFile?: (file: WorkspaceFile) => FileAnalysis): ProjectAnalysis {
+    const project = super.analyzeProject(files, analyzeFile);
     const pathIndex = new Set(project.files.map((file) => normalize(file.path)));
     const existingEdges = new Set(
       project.internalDependencies.map((edge) =>

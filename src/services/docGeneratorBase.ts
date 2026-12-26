@@ -1,3 +1,5 @@
+import { loadIncrementalDocumentation, saveIncrementalDocumentation, writeAtomicCache } from "./incrementalDocumentationStorage";
+import type { IncrementalDocumentation } from "./incrementalDocumentation";
 import { buildFlowReport, type FlowReport } from "./d2Flows";
 import * as vscode from "vscode";
 import { getDocuMintConfiguration } from "../config/configuration";
@@ -17,6 +19,7 @@ import { SecretStorageManager } from "../config/secretStorage";
 import { generateHtmlTemplate } from "./htmlTemplate";
 import { DOCUMINT_OUTPUT_DIRECTORY } from "../outputDirectory";
 import { GENERATION_PROMPT_SCHEMA_VERSION } from "./generationCacheIdentity";
+import { buildGenerationCacheIdentity, type GenerationCacheIdentity } from "./generationCacheIdentity";
 import { escapeRawHtmlOutsideMarkdownCode, escapeMarkdownPlainText } from "./markdownEscaping";
 import { sanitizeRenderedMarkdownUrls } from "./htmlMarkdownSafety";
 import { buildLocalDocumentationModel, type LocalDocumentationModel } from "./localDocumentationModel";
@@ -69,8 +72,8 @@ interface PreparedFileDocumentationTask {
   file: WorkspaceFile;
   context: DocumentationContext;
   cacheKey: string;
-  legacyKey: string;
   notes?: string[];
+  partialNotes?: Record<string, string>;
   localFacts: string;
   staticOnly?: string;
 }
@@ -85,6 +88,7 @@ interface DocumentationCacheEntry {
   cacheKey: string;
   section?: string;
   notes?: string[];
+  partialNotes?: Record<string, string>;
   generatedAt: string;
 }
 
@@ -105,6 +109,8 @@ export class DocGeneratorService {
   private sourceAnalyzer: SourceAnalyzer;
   private aiProvider: BaseAIProvider;
   private localRuntime?: LocalRuntimeInfo;
+  private generationIdentity?: GenerationCacheIdentity;
+  private semanticRequests = 0;
   private secretManager: SecretStorageManager;
   private cancellationToken?: vscode.CancellationToken;
   private progressCallback?: (progress: GenerationProgress) => void;
@@ -139,6 +145,7 @@ export class DocGeneratorService {
       );
       this.aiProvider = ProviderFactory.create(providerName, this.context);
       this.localRuntime = undefined;
+      this.semanticRequests = 0;
       // Resolve the documentation settings before scanning.
       const runConfiguration = getDocuMintConfiguration();
       const mindMapMode = normalizeMindMapMode(
@@ -164,7 +171,9 @@ export class DocGeneratorService {
           "scan",
         );
       }
-      const projectAnalysis = this.sourceAnalyzer.analyzeProject(scannedFiles);
+      const docsFolder = vscode.Uri.joinPath(workspaceFolder.uri, DOCUMINT_OUTPUT_DIRECTORY);
+      const incremental = await loadIncrementalDocumentation(docsFolder);
+      const projectAnalysis = incremental.analyze(this.sourceAnalyzer, scannedFiles, !options.targetPaths?.length);
       const files = this.sortFilesInProjectTreeOrder(scannedFiles);
       const stats = this.collectStats(files);
       this.reportProgress({
@@ -216,9 +225,19 @@ export class DocGeneratorService {
       const sourceModel = buildLocalDocumentationModel(
         workspaceFolder.name, files, projectAnalysis, await readProjectInputs(workspaceFolder),
       );
-      const fileTasks = this.prepareFileDocumentationTasks(files, options, providerName, sourceModel, reasons);
+      this.generationIdentity = buildGenerationCacheIdentity({
+        maxTokens: runConfiguration.get<number>("maxTokens"),
+        temperature: runConfiguration.get<number>("temperature") ?? 0.2,
+        localMaxTokens: runConfiguration.get<number>("localMaxTokens"),
+        localContextWindow: runConfiguration.get<number>("localContextWindow"),
+        localThinking: runConfiguration.get<boolean>("localThinking"),
+        customApiEndpoint: runConfiguration.get<string>("customApiEndpoint"),
+      }, { providerName, model: options.model, depth: options.depth,
+        contextWindow: reasons.some(reason => !reason)
+          ? this.localRuntime?.contextWindow ?? Math.min(this.aiProvider.getMaxContextWindow(options.model), options.contextWindow || Infinity)
+          : options.contextWindow });
+      const fileTasks = this.prepareFileDocumentationTasks(files, options, providerName, sourceModel, reasons, incremental);
 
-      const docsFolder = vscode.Uri.joinPath(workspaceFolder.uri, DOCUMINT_OUTPUT_DIRECTORY);
       try {
         await vscode.workspace.fs.createDirectory(docsFolder);
       } catch (error) {
@@ -230,6 +249,20 @@ export class DocGeneratorService {
         );
       }
       const documentationCache = await this.loadDocumentationCache(docsFolder);
+      if (!options.targetPaths?.length) {
+        const selected = new Set(files.map(file => file.path));
+        let pruned = false;
+        for (const path of Object.keys(documentationCache.entries)) {
+          if (!selected.has(path)) { delete documentationCache.entries[path]; pruned = true; }
+        }
+        if (pruned) {
+          try { await this.saveDocumentationCache(docsFolder, documentationCache); }
+          catch (error) { console.warn("Could not prune documentation cache:", error); }
+        }
+      }
+      // Persist completed CPU work before inference so a cancelled/failed AI run
+      // does not force source parsing again.
+      await saveIncrementalDocumentation(docsFolder, incremental);
       const documentationAssets =
         await this.ensureDocumentationAssets(docsFolder);
 
@@ -296,7 +329,7 @@ export class DocGeneratorService {
       if (outputFormat === "html" || outputFormat === "both") {
         const htmlFile = vscode.Uri.joinPath(docsFolder, "documentation.html");
         try {
-          const flows = await buildFlowReport(projectAnalysis, () => !!this.cancellationToken?.isCancellationRequested, files);
+          const flows = await buildFlowReport(projectAnalysis, () => !!this.cancellationToken?.isCancellationRequested, files, incremental);
           this.throwIfCancelled("write");
           const htmlContent = this.convertMarkdownToHtml(
             documentBody,
@@ -322,6 +355,7 @@ export class DocGeneratorService {
         }
       }
 
+      await saveIncrementalDocumentation(docsFolder, incremental);
       const savedCount =
         (outputPaths.html ? 1 : 0) + (outputPaths.markdown ? 1 : 0);
       this.reportProgress({
@@ -330,7 +364,7 @@ export class DocGeneratorService {
         totalFiles,
         processedFiles: totalFiles,
         percentage: 100,
-        message: `Documentation saved to ${DOCUMINT_OUTPUT_DIRECTORY}/ (${savedCount} file${savedCount > 1 ? "s" : ""})`,
+        message: `Documentation saved to ${DOCUMINT_OUTPUT_DIRECTORY}/ (${savedCount} file${savedCount > 1 ? "s" : ""}). ${incremental.summary()} AI semantic requests: ${this.semanticRequests}.`,
       });
 
       return outputPaths;
@@ -466,10 +500,14 @@ export class DocGeneratorService {
         // from this scan even when another file starts importing this one.
         sections[task.index] = this.renderHybridFile(task, cached.notes);
         cachedFiles++;
-      } else if (cached && (cached.cacheKey === task.legacyKey || cached.cacheKey === task.cacheKey) && cached.section?.trim()) {
+      } else if (cached && cached.cacheKey === task.cacheKey && cached.section?.trim()) {
         sections[task.index] = cached.section;
         cachedFiles++;
       } else {
+        if (cached?.cacheKey === task.cacheKey && cached.partialNotes &&
+            typeof cached.partialNotes === "object" && !Array.isArray(cached.partialNotes)) {
+          task.partialNotes = Object.assign(Object.create(null), cached.partialNotes);
+        }
         pendingTasks.push(task);
       }
     }
@@ -555,29 +593,39 @@ export class DocGeneratorService {
           });
 
           const failedTasks = new Map<number, unknown>();
-          const jobSections = await this.generateFileDocumentationJob(job, failedTasks);
-          for (const [taskIndex, section] of jobSections) {
-            const task = job.tasks.find((candidate) => candidate.index === taskIndex);
-            if (!task) {
-              continue;
-            }
+          const recorded = new Set<number>();
+          let batchRecorded = false;
+          const markBatch = () => {
+            if (!batchRecorded) { unpersistedBatches++; batchRecorded = true; }
+          };
+          const recordPartial = (task: PreparedFileDocumentationTask) => {
+            markBatch();
+            documentationCache.entries[task.file.path] = {
+              cacheKey: task.cacheKey, partialNotes: task.partialNotes,
+              generatedAt: new Date().toISOString(),
+            };
+          };
+          const recordSection = (taskIndex: number, section: string) => {
+            const task = job.tasks.find(candidate => candidate.index === taskIndex);
+            if (!task || recorded.has(taskIndex)) return;
+            markBatch();
+            recorded.add(taskIndex);
             sections[task.index] = section;
             documentationCache.entries[task.file.path] = {
               cacheKey: task.cacheKey,
               ...(task.notes ? { notes: task.notes } : { section }),
               generatedAt: new Date().toISOString(),
             };
-          }
+          };
+          const jobSections = await this.generateFileDocumentationJob(job, failedTasks, recordSection, recordPartial);
+          for (const [taskIndex, section] of jobSections) recordSection(taskIndex, section);
           for (const task of job.tasks) {
             if (failedTasks.has(task.index)) {
               sections[task.index] = this.renderHybridFile(task, [], "AI semantic analysis unavailable; verified source facts retained. This file is eligible for retry on the next run.");
             }
           }
-          if (jobSections.size > 0) {
-            unpersistedBatches++;
-            if (!checkpointInProgress && unpersistedBatches >= CACHE_CHECKPOINT_BATCHES) {
-              await checkpoint();
-            }
+          if (batchRecorded && !checkpointInProgress && unpersistedBatches >= CACHE_CHECKPOINT_BATCHES) {
+            await checkpoint();
           }
         } catch (error) {
           if (this.cancellationToken?.isCancellationRequested) {
@@ -590,6 +638,7 @@ export class DocGeneratorService {
           }
 
           for (const task of job.tasks) {
+            if (sections[task.index] !== undefined) continue;
             console.warn(`Failed to generate docs for ${task.file.path}:`, error);
             sections[task.index] = this.renderHybridFile(task, [], "AI semantic analysis unavailable; verified source facts retained. This file is eligible for retry on the next run.");
           }
@@ -642,6 +691,7 @@ export class DocGeneratorService {
     providerName: string,
     sourceModel: LocalDocumentationModel,
     reasons: (string | undefined)[],
+    incremental?: IncrementalDocumentation,
   ): PreparedFileDocumentationTask[] {
     const rateLimitDelay = this.resolveRateLimitDelay(options);
     const configuredModel =
@@ -655,18 +705,16 @@ export class DocGeneratorService {
       const localFile = localByPath.get(file.path.replace(/\\/g, "/"));
       if (!localFile) throw new Error("Missing canonical file facts for " + file.path);
       const localFacts = "## Verified source facts\n\n" +
-        renderLocalFileDocumentationFromModel(localFile).split("\n").slice(1).join("\n").trim();
+        (incremental ? incremental.renderFile(localFile) : renderLocalFileDocumentationFromModel(localFile)).split("\n").slice(1).join("\n").trim();
 
       const depth = options.depth || "standard";
       const identity = { file, providerName, model: configuredModel, depth };
       const cacheKey = this.createFileCacheKey(identity);
-      const legacyKey = this.createFileCacheKey({ ...identity, fileContext: localFacts });
 
       return {
         index,
         file,
         cacheKey,
-        legacyKey,
         localFacts,
         staticOnly: reasons[index],
         context: {
@@ -723,6 +771,7 @@ export class DocGeneratorService {
 
   private async requestHybridNotes(inputs: HybridInput[], context: DocumentationContext): Promise<Map<number, string>> {
     this.throwIfCancelled("api");
+    this.semanticRequests++;
     const response = await this.aiProvider.generateMarkdownFromPrompt({
       ...buildHybridPrompt(inputs, this.hybridBudget(context)),
       model: context.model, rateLimitDelay: context.rateLimitDelay, cancellationToken: this.cancellationToken,
@@ -731,13 +780,26 @@ export class DocGeneratorService {
     return parseHybridNotes(response.documentation, inputs.map(input => input.id));
   }
 
-  private async generateHybridSingle(task: PreparedFileDocumentationTask): Promise<string> {
+  private async generateHybridSingle(task: PreparedFileDocumentationTask,
+    onPartial?: (task: PreparedFileDocumentationTask) => void): Promise<string> {
     const inputs = splitHybridInput(this.hybridInput(task), this.hybridBudget(task.context));
     const notes: string[] = [];
     for (const input of inputs) {
-      const result = await this.requestHybridNotes([input], task.context);
-      const text = result.get(input.id);
-      if (!text) throw new Error("Model did not return a complete semantic section.");
+      this.throwIfCancelled("api", task.file.path);
+      // Match exactly the same file identity, split range and source slice.
+      // IDs may change when a file is added or removed, but are only markers.
+      const chunkKey = this.hashJson([input.startOffset, input.endOffset, input.source]);
+      let text = task.partialNotes?.[chunkKey];
+      if (typeof text !== "string" || !text.trim()) {
+        const result = await this.requestHybridNotes([input], task.context);
+        text = result.get(input.id);
+        if (!text) throw new Error("Model did not return a complete semantic section.");
+        if (inputs.length > 1) {
+          task.partialNotes ??= Object.create(null);
+          task.partialNotes![chunkKey] = text;
+          onPartial?.(task);
+        }
+      }
       notes.push(input.startOffset === undefined ? text : "Source offsets " + input.startOffset + "–" + input.endOffset + ": " + text);
     }
     task.notes = notes;
@@ -746,18 +808,34 @@ export class DocGeneratorService {
 
   private async generateFileDocumentationJob(
     { tasks }: FileDocumentationJob, failedTasks: Map<number, unknown>,
+    onComplete?: (taskIndex: number, section: string) => void,
+    onPartial?: (task: PreparedFileDocumentationTask) => void,
   ): Promise<Map<number, string>> {
-    if (tasks.length === 1) return new Map([[tasks[0].index, await this.generateHybridSingle(tasks[0])]]);
-    // A transport failure is not replayed. A partially valid response can
-    // reuse completed sections and retry missing file sections once.
+    if (tasks.length === 1) {
+      const section = await this.generateHybridSingle(tasks[0], onPartial);
+      onComplete?.(tasks[0].index, section);
+      return new Map([[tasks[0].index, section]]);
+    }
+    // Preserve every valid sibling before retrying missing sections. A failed
+    // or cancelled retry must not discard already completed provider work.
     const notes = await this.requestHybridNotes(tasks.map(task => this.hybridInput(task)), tasks[0].context);
     const sections = new Map<number, string>();
+    const complete = (task: PreparedFileDocumentationTask, section: string) => {
+      sections.set(task.index, section);
+      onComplete?.(task.index, section);
+    };
     for (const task of tasks) {
-      this.throwIfCancelled("api", task.file.path);
       const text = notes.get(task.index);
+      if (text) {
+        task.notes = [text];
+        complete(task, this.renderHybridFile(task, [text]));
+      }
+    }
+    for (const task of tasks) {
+      if (sections.has(task.index)) continue;
+      this.throwIfCancelled("api", task.file.path);
       try {
-        if (text) task.notes = [text];
-        sections.set(task.index, text ? this.renderHybridFile(task, [text]) : await this.generateHybridSingle(task));
+        complete(task, await this.generateHybridSingle(task, onPartial));
       } catch (error) {
         this.throwIfCancelled("api", task.file.path);
         failedTasks.set(task.index, error);
@@ -840,7 +918,7 @@ export class DocGeneratorService {
   ): Promise<DocumentationCacheManifest> {
     const empty: DocumentationCacheManifest = {
       version: DocGeneratorService.CACHE_VERSION,
-      entries: {},
+      entries: Object.create(null),
     };
     const cacheFile = vscode.Uri.joinPath(docsFolder, ".documint-cache.json");
 
@@ -852,11 +930,11 @@ export class DocGeneratorService {
       if (
         !parsed ||
         parsed.version !== DocGeneratorService.CACHE_VERSION ||
-        typeof parsed.entries !== "object"
+        !parsed.entries || typeof parsed.entries !== "object" || Array.isArray(parsed.entries)
       ) {
         return empty;
       }
-      return parsed;
+      return { ...parsed, entries: Object.assign(Object.create(null), parsed.entries) };
     } catch {
       return empty;
     }
@@ -866,12 +944,7 @@ export class DocGeneratorService {
     docsFolder: vscode.Uri,
     cache: DocumentationCacheManifest,
   ): Promise<void> {
-    const cacheFile = vscode.Uri.joinPath(docsFolder, ".documint-cache.json");
-    const payload = JSON.stringify(cache, null, 2);
-    await vscode.workspace.fs.writeFile(
-      cacheFile,
-      Buffer.from(payload, "utf-8"),
-    );
+    await writeAtomicCache(docsFolder, ".documint-cache.json", JSON.stringify(cache, null, 2));
   }
 
   private async ensureDocumentationAssets(
@@ -896,13 +969,13 @@ export class DocGeneratorService {
 
   private createFileCacheKey(input: {
     file: WorkspaceFile;
-    fileContext?: string;
     providerName: string;
     model: string;
     depth: "simple" | "basic" | "standard" | "comprehensive";
   }): string {
     return this.hashJson({
       promptVersion: DocGeneratorService.PROMPT_VERSION,
+      generationIdentity: this.generationIdentity,
       localRuntime: this.localRuntime?.fingerprint,
       localHybridPolicy: this.localRuntime ? "hybrid-v2" : undefined,
       providerName: input.providerName,
@@ -911,7 +984,7 @@ export class DocGeneratorService {
       filePath: input.file.path,
       language: input.file.language,
       contentHash: this.hashText(input.file.content),
-      contextHash: this.hashText(input.fileContext ?? ""),
+
     });
   }
 

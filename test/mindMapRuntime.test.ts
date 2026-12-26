@@ -22,7 +22,8 @@ import * as hybridLocalAi from "../src/services/hybridLocalAi";
 import { sanitizeRenderedMarkdownUrls } from "../src/services/htmlMarkdownSafety";
 import { hardenGeneratedHtmlForOffline } from "../src/services/htmlOfflineHardening";
 import { sanitizeMarkdown } from "../src/services/outputSanitizerCore";
-import { GENERATION_PROMPT_SCHEMA_VERSION } from "../src/services/generationCacheIdentity";
+import * as generationCacheIdentity from "../src/services/generationCacheIdentity";
+import * as incrementalDocumentation from "../src/services/incrementalDocumentation";
 import { getLocalPresetDefinition } from "../src/providers/localProviderPolicy";
 import { buildLocalCodeMapData } from "../src/services/localCodeMapData";
 import { renderLocalArchitectureDocumentationFromModel } from "../src/services/localArchitectureDocumentation";
@@ -87,6 +88,14 @@ function boundary() {
           if (!value) throw new Error("File not found");
           return value;
         },
+        async rename(old: { fsPath: string }, target: { fsPath: string }) {
+          const value = storage.get(old.fsPath);
+          if (!value) throw new Error("File not found");
+          storage.set(target.fsPath, value);
+          storage.delete(old.fsPath);
+          writes.push(target.fsPath);
+        },
+        async delete(target: { fsPath: string }) { storage.delete(target.fsPath); },
         async writeFile(target: { fsPath: string }, value: Uint8Array) {
           writes.push(target.fsPath);
           storage.set(target.fsPath, Buffer.from(value));
@@ -100,6 +109,7 @@ function boundary() {
   const dependencies: Record<string, unknown> = {
     vscode,
     crypto,
+    "node:crypto": crypto,
     path,
     marked: { marked },
     "../config/configuration": { getDocuMintConfiguration: () => ({ get: (key: string) => settings[key] }) },
@@ -112,7 +122,8 @@ function boundary() {
     "./localDocumentationModel": { buildLocalDocumentationModel },
     "./localDocumentationDocument": { buildLocalDocumentationDocument },
     "./localDocumentationCache": localCache,
-    "./generationCacheIdentity": { GENERATION_PROMPT_SCHEMA_VERSION },
+    "./generationCacheIdentity": generationCacheIdentity,
+    "./incrementalDocumentation": incrementalDocumentation,
     "./markdownEscaping": { escapeRawHtmlOutsideMarkdownCode, escapeMarkdownPlainText },
     "./localFileDocumentation": { renderLocalFileDocumentationFromModel },
     "./localProjectDocumentation": { renderLocalProjectDocumentationFromModel },
@@ -130,6 +141,7 @@ function boundary() {
     // outside these integration cases; actual map orchestration is not stubbed.
     "./documentationValidator": {},
   };
+  dependencies["./incrementalDocumentationStorage"] = runtimeModule("src/services/incrementalDocumentationStorage.ts", dependencies);
   dependencies["./projectInputs"] = runtimeModule("src/services/projectInputs.ts", dependencies);
   dependencies["./outputSanitizer"] = runtimeModule("src/services/outputSanitizer.ts", dependencies);
   return { storage, writes, settings, token, dependencies };
@@ -318,6 +330,7 @@ test(`${providerName} run uses CPU overview, preserves every file, retries only 
   assert.ok(progress.some(message => message.includes("CPU (no AI request)")));
   await generator.generateDocumentation(workspace, options);
   assert.equal(calls.length, 2, "same source and runtime must reuse semantic cache");
+  assert.match(progress.at(-1)!, /AI semantic requests: 0/);
   inputFiles.push({ path: "consumer.ts", language: "typescript",
     content: 'import type { store } from "./src/lib/store"; export type Store = typeof store;' });
   await generator.generateDocumentation(workspace, options);
@@ -325,6 +338,28 @@ test(`${providerName} run uses CPU overview, preserves every file, retries only 
   const refreshed = state.storage.get(paths.markdown)!.toString("utf8");
   assert.ok(refreshed.split("consumer.ts").length > 2);
   assert.match(refreshed, /AI semantic analysis/);
+  // A same-length source edit needs only the edited file's semantic inference.
+  inputFiles[1] = { ...inputFiles[1], content: inputFiles[1].content.replace("return 1", "return 2") };
+  await generator.generateDocumentation(workspace, options);
+  assert.equal(calls.length, 3);
+  assert.match(calls[2].userPrompt, /src\/lib\/store.ts/);
+  assert.doesNotMatch(calls[2].userPrompt, /src\/main.ts|consumer.ts/);
+  assert.match(progress.at(-1)!, /1 source files parsed, 4 reused/);
+  assert.match(progress.at(-1)!, /AI semantic requests: 1/);
+  // Deletion changes the project facts, but not the surviving source prompts.
+  inputFiles.splice(0, 1);
+  await generator.generateDocumentation(workspace, options);
+  assert.equal(calls.length, 3);
+  const deleted = state.storage.get(paths.markdown)!.toString("utf8");
+  assert.doesNotMatch(deleted, /# src\/main.ts/);
+  const semanticCache = JSON.parse(state.storage.get(outputDirectory + ".documint-cache.json")!.toString());
+  assert.equal(semanticCache.entries["src/main.ts"], undefined);
+  // Direct generator invocations are safe even without the extension marker.
+  state.settings.temperature = 0.8;
+  await generator.generateDocumentation(workspace, options);
+  assert.equal(calls.length, 4, "effective settings must invalidate incompatible notes");
+  await generator.generateDocumentation(workspace, options);
+  assert.equal(calls.length, 4);
 });
 }
 
@@ -393,4 +428,109 @@ test("Ollama plans code-heavy semantic requests with headroom beyond the generic
     const prompt = hybridLocalAi.buildHybridPrompt([part], budget);
     assert.ok(Math.ceil(Buffer.byteLength(prompt.userPrompt) / 2) + prompt.maxTokens + 500 < 8192);
   }
+});
+
+test("cancelled partial semantic batch keeps successful siblings for the next run", async () => {
+  const state = boundary();
+  const calls: string[] = [];
+  let cancelRetry = true;
+  const provider = {
+    name: "openai", isLocal: false, getMaxContextWindow: () => 16384,
+    getTokenCount: (text: string) => Math.ceil(text.length / 4),
+    async generateMarkdownFromPrompt(params: { userPrompt: string }) {
+      calls.push(params.userPrompt);
+      const ids = [...params.userPrompt.matchAll(/^FILE (\d+):/gm)].map(match => Number(match[1]));
+      if (cancelRetry && calls.length === 2) {
+        state.token.isCancellationRequested = true;
+        throw new Error("cancelled");
+      }
+      const returned = calls.length === 1 ? ids.slice(0, 1) : ids;
+      return { documentation: returned.map(id => `<!-- DOCUMINT_SEMANTIC_START:${id} -->\nBehavior ${id}.\n<!-- DOCUMINT_SEMANTIC_END:${id} -->`).join("\n") };
+    },
+  };
+  state.dependencies["../providers/providerFactory"] = { ProviderFactory: { resolveProviderName: () => "openai", create: () => provider } };
+  const { DocGeneratorService } = runtimeModule("src/services/docGeneratorBase.ts", state.dependencies);
+  const generator = Object.create(DocGeneratorService.prototype);
+  generator.context = {};
+  generator.scanner = { scanWorkspace: async () => files };
+  generator.sourceAnalyzer = new SourceAnalyzer();
+  generator.ensureDocumentationAssets = async () => ({});
+  generator.setCancellationToken(state.token);
+  const options = { provider: "openai", model: "test-model", outputFormat: "markdown", contextWindow: 16384 };
+  await assert.rejects(generator.generateDocumentation(workspace, options), /Generation cancelled/);
+  const checkpoint = JSON.parse(state.storage.get(outputDirectory + ".documint-cache.json")!.toString());
+  assert.equal(Object.keys(checkpoint.entries).length, 1);
+  state.token.isCancellationRequested = false;
+  cancelRetry = false;
+  // The outer policy should not remove this checkpoint on a fresh/failed run.
+  state.dependencies["./generationCachePolicy"] = runtimeModule("src/services/generationCachePolicy.ts", state.dependencies);
+  await (state.dependencies["./generationCachePolicy"] as any).prepareGenerationCacheCompatibility(workspace, { providerName: "openai", model: "test-model" });
+  assert.ok(state.storage.has(outputDirectory + ".documint-cache.json"));
+  await generator.generateDocumentation(workspace, options);
+  assert.equal(calls.length, 3);
+  assert.equal([...calls[2].matchAll(/^FILE (\d+):/gm)].length, 1);
+  assert.equal(Object.keys(JSON.parse(state.storage.get(outputDirectory + ".documint-cache.json")!.toString()).entries).length, 2);
+});
+
+test("Local output format switching preserves valid hashes and source cache survives a changed selection", async () => {
+  const state = boundary();
+  const { LocalDocumentationGenerator } = runtimeModule("src/services/localDocumentationGenerator.ts", state.dependencies);
+  const generator = new LocalDocumentationGenerator();
+  let input = [...files];
+  generator.scanner = { scanWorkspace: async () => input };
+  const progress: string[] = [];
+  generator.setProgressCallback((event: {message:string}) => progress.push(event.message));
+  await generator.generateDocumentation(workspace, {outputFormat:"markdown"});
+  await generator.generateDocumentation(workspace, {outputFormat:"html"});
+  const manifest = localCache.parseLocalDocumentationCacheManifest(state.storage.get(outputDirectory + localCache.LOCAL_DOCUMENTATION_CACHE_FILE)!.toString())!;
+  assert.ok(manifest.outputs.markdown && manifest.outputs.html);
+  const writes = state.writes.length;
+  await generator.generateDocumentation(workspace, {outputFormat:"both"});
+  assert.equal(state.writes.length,writes);
+  input = [{...files[0],content:files[0].content.replace("start()", "begin()")},files[1]];
+  await generator.generateDocumentation(workspace, {outputFormat:"markdown"});
+  assert.ok(progress.some(message => message.includes("1 source files parsed, 1 reused")));
+  assert.match(state.storage.get(outputDirectory + "documentation.md")!.toString(), /begin/);
+});
+
+test("long-file cancellation resumes only missing chunks of the same source and settings", async () => {
+  const state = boundary();
+  const source = {path:"large.ts",language:"typescript",content:"export function process() {\n" + "  console.log('example');\n".repeat(800) + "}\n"};
+  const calls: string[] = [];
+  let cancelSecond = true;
+  const provider = {
+    name:"openai",isLocal:false,getMaxContextWindow:()=>4096,
+    getTokenCount:(text:string)=>Math.ceil(text.length/4),
+    async generateMarkdownFromPrompt(params:{userPrompt:string}) {
+      calls.push(params.userPrompt);
+      if (cancelSecond && calls.length === 2) { state.token.isCancellationRequested = true; throw new Error("cancelled"); }
+      const id = /^FILE (\d+):/m.exec(params.userPrompt)![1];
+      return { documentation: `<!-- DOCUMINT_SEMANTIC_START:${id} -->\nBehavior.\n<!-- DOCUMINT_SEMANTIC_END:${id} -->` };
+    },
+  };
+  state.dependencies["../providers/providerFactory"] = {ProviderFactory:{resolveProviderName:()=>"openai",create:()=>provider}};
+  const {DocGeneratorService} = runtimeModule("src/services/docGeneratorBase.ts",state.dependencies);
+  const generator = Object.create(DocGeneratorService.prototype);
+  generator.context = {};
+  generator.scanner = {scanWorkspace:async()=>[source]};
+  generator.sourceAnalyzer = new SourceAnalyzer();
+  generator.ensureDocumentationAssets = async()=>({});
+  generator.setCancellationToken(state.token);
+  const options = {provider:"openai",model:"test-model",outputFormat:"markdown",contextWindow:4096};
+  await assert.rejects(generator.generateDocumentation(workspace,options),/Generation cancelled/);
+  const cachePath = outputDirectory + ".documint-cache.json";
+  const checkpoint = JSON.parse(state.storage.get(cachePath)!.toString()).entries[source.path];
+  assert.equal(Object.keys(checkpoint.partialNotes).length,1);
+  assert.equal(checkpoint.notes,undefined);
+  cancelSecond = false;
+  state.token.isCancellationRequested = false;
+  await generator.generateDocumentation(workspace,options);
+  const complete = JSON.parse(state.storage.get(cachePath)!.toString()).entries[source.path];
+  assert.ok(complete.notes.length > 1);
+  assert.equal(complete.partialNotes,undefined);
+  assert.equal(calls.filter(prompt=>prompt===calls[0]).length,1);
+  assert.equal(calls[2],calls[1],"resume begins with the previously cancelled chunk");
+  const count = calls.length;
+  await generator.generateDocumentation(workspace,options);
+  assert.equal(calls.length,count);
 });

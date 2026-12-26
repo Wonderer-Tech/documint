@@ -1,3 +1,4 @@
+import type { IncrementalDocumentation } from "./incrementalDocumentation";
 import { buildImpactIndex, type ImpactIndex } from "./changeImpact";
 import { featureJourneyCharts, MAX_JOURNEYS } from "./featureJourneyCharts";
 import { dataFlowCharts } from "./dataFlowCharts";
@@ -130,16 +131,12 @@ async function compileLayout(engine: D2, source: string, flow: Flow): Promise<La
   return { positions, routes };
 }
 
-export async function buildFlowReport(project: ProjectAnalysis, cancelled = () => false, files: WorkspaceFile[] = []): Promise<FlowReport> {
+export async function buildFlowReport(project: ProjectAnalysis, cancelled = () => false, files: WorkspaceFile[] = [], incremental?: IncrementalDocumentation): Promise<FlowReport> {
   const report: FlowReport = { charts: [], layouts: [], partial: false, impact: buildImpactIndex(project) };
   const cache = new Map<string, number>();
   let engine: D2 | undefined;
   try {
-    const bundled = join(__dirname, "d2/dist/node-cjs/index.js");
-    const runtime: typeof import("@d2lang/d2") = createRequire(__filename)(
-      existsSync(bundled) ? bundled : "@d2lang/d2");
-    engine = new runtime.D2();
-    const analysis = await analyzeLanguageFlows(project, files, cancelled);
+    const analysis = await analyzeLanguageFlows(project, files, cancelled, incremental);
     report.partial = analysis.partial;
     const omitted = Math.max(0, (analysis.project.callGraph?.entries.length ?? 0) - MAX_JOURNEYS);
     if (omitted) report.journeyOmitted = omitted;
@@ -149,7 +146,18 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
       let layout = cache.get(source);
       if (layout === undefined) {
         try {
-          layout = report.layouts.push(await compileLayout(engine, source, chart)) - 1;
+          let geometry = incremental?.getLayout(source, chart.nodes.length, chart.edges.length);
+          if (!geometry) {
+            if (!engine) {
+              const bundled = join(__dirname, "d2/dist/node-cjs/index.js");
+              const runtime: typeof import("@d2lang/d2") = createRequire(__filename)(
+                existsSync(bundled) ? bundled : "@d2lang/d2");
+              engine = new runtime.D2();
+            }
+            geometry = await compileLayout(engine, source, chart);
+            incremental?.setLayout(source, geometry);
+          }
+          layout = report.layouts.push(geometry) - 1;
           cache.set(source, layout);
         } catch {
           report.partial = true;

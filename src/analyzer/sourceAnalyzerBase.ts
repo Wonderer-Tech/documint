@@ -143,14 +143,15 @@ interface PythonImportBuffer {
 }
 
 export class SourceAnalyzer {
-  analyzeProject(files: WorkspaceFile[]): ProjectAnalysis {
-    const analyses = files.map((file) => this.analyzeFile(file));
+  analyzeProject(files: WorkspaceFile[], analyzeFile = (file: WorkspaceFile) => this.analyzeFile(file)): ProjectAnalysis {
+    const analyses = files.map(analyzeFile);
     const pathIndex = new Set(analyses.map((file) => this.normalize(file.path)));
     const internalDependencies: ProjectAnalysis["internalDependencies"] = [];
     const externalDependencies = new Set<string>();
 
     for (const file of analyses) {
       for (const sourceImport of file.imports) {
+        delete sourceImport.resolvedPath;
         const resolvedPath = this.resolveInternalImport(
           file.path,
           sourceImport.source,

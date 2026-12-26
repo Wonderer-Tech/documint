@@ -1,3 +1,4 @@
+import { loadIncrementalDocumentation, saveIncrementalDocumentation, writeAtomicCache } from "./incrementalDocumentationStorage";
 import { buildFlowReport } from "./d2Flows";
 import { readProjectInputs } from "./projectInputs";
 import * as vscode from "vscode";
@@ -122,7 +123,8 @@ export class LocalDocumentationGenerator {
       message: `Analyzing ${files.length} source file${files.length === 1 ? "" : "s"} locally...`,
     });
 
-    const project = this.analyzer.analyzeProject(files);
+    const incremental = await loadIncrementalDocumentation(docsFolder);
+    const project = incremental.analyze(this.analyzer, files, !options.targetPaths?.length);
 
     this.throwIfCancelled("format");
     this.report({
@@ -135,13 +137,13 @@ export class LocalDocumentationGenerator {
     });
 
     const flows = outputFormat === "markdown" ? undefined :
-      await buildFlowReport(project, () => !!this.cancellationToken?.isCancellationRequested, files);
+      await buildFlowReport(project, () => !!this.cancellationToken?.isCancellationRequested, files, incremental);
     this.throwIfCancelled("format");
     const document = buildLocalDocumentationDocument(
       workspaceFolder.name,
       files,
       project,
-      { ...projectInputs, mindMap, flows },
+      { ...projectInputs, mindMap, flows, renderFile: file => incremental.renderFile(file) },
     );
 
     this.throwIfCancelled("write");
@@ -193,6 +195,7 @@ export class LocalDocumentationGenerator {
     await sanitizeGeneratedOutputs(outputPaths);
 
     this.throwIfCancelled("write");
+    await saveIncrementalDocumentation(docsFolder, incremental);
     if (!flows?.partial) await this.writeCacheManifest(docsFolder, cacheKey, outputPaths);
 
     this.report({
@@ -201,7 +204,7 @@ export class LocalDocumentationGenerator {
       totalFiles: files.length,
       processedFiles: files.length,
       percentage: 100,
-      message: `Local Documentation completed for ${files.length} file${files.length === 1 ? "" : "s"}.`,
+      message: incremental.summary() + " AI semantic requests: 0.",
     });
 
     return outputPaths;
@@ -256,7 +259,8 @@ export class LocalDocumentationGenerator {
     cacheKey: string,
     outputPaths: GeneratedOutputPaths,
   ): Promise<void> {
-    const hashes: LocalDocumentationOutputHashes = {};
+    const previous = await this.readCacheManifest(docsFolder);
+    const hashes: LocalDocumentationOutputHashes = previous?.key === cacheKey ? { ...previous.outputs } : {};
 
     if (outputPaths.markdown) {
       const hash = await this.readOutputHash(vscode.Uri.file(outputPaths.markdown));
@@ -268,12 +272,8 @@ export class LocalDocumentationGenerator {
     }
 
     const manifest = createLocalDocumentationCacheManifest(cacheKey, hashes);
-    const uri = vscode.Uri.joinPath(docsFolder, LOCAL_DOCUMENTATION_CACHE_FILE);
     try {
-      await vscode.workspace.fs.writeFile(
-        uri,
-        Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf-8"),
-      );
+      await writeAtomicCache(docsFolder, LOCAL_DOCUMENTATION_CACHE_FILE, `${JSON.stringify(manifest, null, 2)}\n`);
     } catch (error) {
       console.warn("[Documint] Failed to write Local Documentation cache:", error);
     }
