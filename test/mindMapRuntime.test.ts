@@ -118,6 +118,7 @@ function boundary() {
     "../types": { DocumentationError },
     "../outputDirectory": { DOCUMINT_OUTPUT_DIRECTORY: "documint" },
     "./d2Flows": { buildFlowReport },
+    "./gitHistory": { readGitHistory: async () => undefined, gitHistoryFingerprint: () => undefined },
     "./htmlTemplate": { generateHtmlTemplate },
     "./localDocumentationModel": { buildLocalDocumentationModel },
     "./localDocumentationDocument": { buildLocalDocumentationDocument },
@@ -147,8 +148,9 @@ function boundary() {
   return { storage, writes, settings, token, dependencies };
 }
 
-function aiRuntime() {
+function aiRuntime(history?: import("../src/services/gitHistory").GitHistory) {
   const state = boundary();
+  if (history) state.dependencies["./gitHistory"] = { readGitHistory: async () => history };
   const rawCalls: Array<Record<string, any>> = [];
   const selectedProviders: string[] = [];
   const provider = {
@@ -533,4 +535,31 @@ test("long-file cancellation resumes only missing chunks of the same source and 
   const count = calls.length;
   await generator.generateDocumentation(workspace,options);
   assert.equal(calls.length,count);
+});
+
+test("Git history is identical in Local and AI HTML, never invokes inference, and HEAD-only changes invalidate Local output", async () => {
+  const makeHistory = (head: string, subject: string): import("../src/services/gitHistory").GitHistory => ({
+    state: "available",head,shallow:false,scoped:false,truncated:false,omittedChanges:0,inspected:1,
+    commits:[{id:head,parents:[],date:"2025-01-01T00:00:00Z",author:"Fixture author",subject,changes:[]}],
+  });
+  let history = makeHistory("a".repeat(40),"History-only fixture");
+  const ai = aiRuntime(history);
+  const aiPaths = await ai.run();
+  const state = boundary();
+  state.dependencies["./gitHistory"] = {readGitHistory: async () => history,gitHistoryFingerprint: (h: unknown) => JSON.stringify(h)};
+  const {LocalDocumentationGenerator} = runtimeModule("src/services/localDocumentationGenerator.ts",state.dependencies);
+  const local = new LocalDocumentationGenerator();
+  const paths = await local.generateDocumentation(workspace,{outputFormat:"html"});
+  const getHistory = (html: string) => /id="gh-data">(.+?)<\/script>/.exec(html)?.[1];
+  const aiPayload = getHistory(ai.storage.get(aiPaths.html)!.toString());
+  assert.ok(aiPayload);
+  assert.equal(getHistory(state.storage.get(paths.html)!.toString()),aiPayload);
+  assert.equal(ai.rawCalls.length,0);
+  assert.doesNotMatch(ai.storage.get(aiPaths.markdown)!.toString(),/History-only fixture/);
+  const writes=state.writes.length;
+  await local.generateDocumentation(workspace,{outputFormat:"html"});
+  assert.equal(state.writes.length,writes);
+  history=makeHistory("b".repeat(40),"New HEAD-only fixture");
+  await local.generateDocumentation(workspace,{outputFormat:"html"});
+  assert.match(getHistory(state.storage.get(paths.html)!.toString())!,/New HEAD-only fixture/);
 });

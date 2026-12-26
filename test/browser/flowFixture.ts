@@ -22,6 +22,11 @@ export function retry() {
   const project = new SourceAnalyzer().analyzeProject(files);
   const flows = await buildFlowReport(project, () => false, files);
   if (flows.partial || !flows.charts.length) throw new Error("D2 layout failed");
+  flows.history = {state:"available",head:"b".repeat(40),shallow:false,scoped:false,truncated:false,omittedChanges:0,inspected:2,
+    commits:[
+      {id:"b".repeat(40),parents:["a".repeat(40)],date:"2025-02-01T00:00:00Z",author:"Bob",subject:"Rename source",changes:[{path:"src/form.ts",previous:"src/old.ts",status:"R100",additions:0,deletions:0}]},
+      {id:"a".repeat(40),parents:[],date:"2025-01-01T00:00:00Z",author:"Alice",subject:"Create source",changes:[{path:"src/old.ts",status:"A",additions:4,deletions:0}]},
+    ]};
   const report = buildLocalDocumentationDocument("Form submission", files, project, { flows });
   writeFileSync("test-results/flows.html", report.html);
 }

@@ -26,6 +26,7 @@ export interface FlowReport {
   journeyOmitted?: number;
   api?: ApiExplorer;
   database?: DatabaseEr;
+  history?: import("./gitHistory").GitHistory;
 }
 
 function* projectCharts(project: ProjectAnalysis): Generator<Flow & { group: string }> {

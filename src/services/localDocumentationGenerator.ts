@@ -1,4 +1,5 @@
 import { loadIncrementalDocumentation, saveIncrementalDocumentation, writeAtomicCache } from "./incrementalDocumentationStorage";
+import { readGitHistory, gitHistoryFingerprint } from "./gitHistory";
 import { buildFlowReport } from "./d2Flows";
 import { readProjectInputs } from "./projectInputs";
 import * as vscode from "vscode";
@@ -81,10 +82,12 @@ export class LocalDocumentationGenerator {
     const outputFormat = options.outputFormat ?? "both";
     const docsFolder = vscode.Uri.joinPath(workspaceFolder.uri, DOCUMINT_OUTPUT_DIRECTORY);
     const projectInputs = await readProjectInputs(workspaceFolder);
+    const history = await readGitHistory(workspaceFolder, options.targetPaths?.length ? files.map(f => f.path) : undefined, this.cancellationToken);
+    this.throwIfCancelled("parse");
     const cacheKey = buildLocalDocumentationCacheKey(
       workspaceFolder.name,
       files,
-      { ...projectInputs, mindMap },
+      { ...projectInputs, mindMap, gitHistory: gitHistoryFingerprint(history) },
     );
 
     this.report({
@@ -138,6 +141,7 @@ export class LocalDocumentationGenerator {
 
     const flows = outputFormat === "markdown" ? undefined :
       await buildFlowReport(project, () => !!this.cancellationToken?.isCancellationRequested, files, incremental);
+    if (flows && history) flows.history = history;
     this.throwIfCancelled("format");
     const document = buildLocalDocumentationDocument(
       workspaceFolder.name,

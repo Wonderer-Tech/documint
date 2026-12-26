@@ -1,5 +1,6 @@
 import { loadIncrementalDocumentation, saveIncrementalDocumentation, writeAtomicCache } from "./incrementalDocumentationStorage";
 import type { IncrementalDocumentation } from "./incrementalDocumentation";
+import { readGitHistory } from "./gitHistory";
 import { buildFlowReport, type FlowReport } from "./d2Flows";
 import * as vscode from "vscode";
 import { getDocuMintConfiguration } from "../config/configuration";
@@ -330,6 +331,8 @@ export class DocGeneratorService {
         const htmlFile = vscode.Uri.joinPath(docsFolder, "documentation.html");
         try {
           const flows = await buildFlowReport(projectAnalysis, () => !!this.cancellationToken?.isCancellationRequested, files, incremental);
+          const history = await readGitHistory(workspaceFolder, options.targetPaths?.length ? files.map(f => f.path) : undefined, this.cancellationToken);
+          if (history) flows.history = history;
           this.throwIfCancelled("write");
           const htmlContent = this.convertMarkdownToHtml(
             documentBody,

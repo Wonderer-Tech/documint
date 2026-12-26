@@ -1,3 +1,4 @@
+import { gitHistoryFragments } from "./htmlGitHistory";
 import { databaseErFragments } from "./htmlDatabaseEr";
 import { apiExplorerFragments } from "./htmlApiExplorer";
 import { flowFragments } from "./htmlFlows";
@@ -64,6 +65,7 @@ export function generateHtmlTemplate(options: HtmlTemplateOptions): string {
     scriptNonce,
   );
   const flows = flowFragments(options.flows, scriptNonce);
+  const history = gitHistoryFragments(options.flows?.history, scriptNonce);
   const er = databaseErFragments(options.flows, scriptNonce);
   const apiExplorer = apiExplorerFragments(options.flows, scriptNonce);
   const mindMap = renderMindMapFragments(options.mindMap, scriptNonce);
@@ -123,6 +125,7 @@ ${HTML_BASE_STYLES}
     ${flows.styles}
     ${apiExplorer.styles}
     ${er.styles}
+    ${history.styles}
     ${mindMap.styles}
   </style>
 </head>
@@ -166,7 +169,7 @@ ${HTML_BASE_STYLES}
         <input class="sidebar-filter" id="sidebarFilter" type="search" placeholder="Filter sections..." autocomplete="off" spellcheck="false">
       </div>
       <div class="sidebar-label legacy-hidden">Contents</div>
-      <nav class="toc-nav" id="tocNav">${apiExplorer.toc}${er.toc}${flows.toc}${localCodeMapToc}${mindMap.tocHtml}${options.tocHtml}</nav>
+      <nav class="toc-nav" id="tocNav">${apiExplorer.toc}${er.toc}${history.toc}${flows.toc}${localCodeMapToc}${mindMap.tocHtml}${options.tocHtml}</nav>
     </div>
   </aside>
 
@@ -176,6 +179,7 @@ ${HTML_BASE_STYLES}
     </header>
     ${apiExplorer.markup}
     ${er.markup}
+    ${history.markup}
     ${flows.markup}
     <div class="stats-banner">${statsHtml}</div>
     ${localCodeMap.markup}
@@ -208,6 +212,7 @@ ${buildHtmlBaseScript({ highlightThemeDark, highlightThemeLight })}
   ${flows.script}
   ${apiExplorer.script}
   ${er.script}
+  ${history.script}
   <footer class="doc-footer">
     <div class="doc-footer-inner">
       ${footerLogoHtml}
