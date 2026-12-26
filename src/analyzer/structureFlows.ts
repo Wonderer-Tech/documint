@@ -1,3 +1,4 @@
+import type { SecurityFacts } from "./securityFacts";
 import type { DeadFacts } from "./deadCode";
 import type { ComplexityFacts, RoutineComplexity } from "./complexity";
 import type { Node } from "web-tree-sitter";
@@ -5,7 +6,7 @@ import type { Flow } from "./sourceFlows";
 import { analyzeJavaScriptLikeFile } from "./typescriptSourceAnalyzer";
 import { controlFlow, type Step } from "./flowGraph";
 
-export function scriptFlows(root: Node, path: string, complexity?: ComplexityFacts[], deadCode?: DeadFacts[]): Flow[] {
+export function scriptFlows(root: Node, path: string, complexity?: ComplexityFacts[], deadCode?: DeadFacts[], security?:SecurityFacts[]): Flow[] {
   const result: Flow[] = [];
   for (const script of root.descendantsOfType(["script_element", "element"])) {
     const tag = script.firstNamedChild;
@@ -26,6 +27,8 @@ export function scriptFlows(root: Node, path: string, complexity?: ComplexityFac
         sites:parsed.deadCode.sites.filter(s=>s.kind==="unreachable").map(s=>({...s,line:s.line+offset,endLine:s.endLine+offset,
           column:s.column+(s.line===1?body.startPosition.column:0),evidenceLine:s.evidenceLine===undefined?undefined:s.evidenceLine+offset}))});
     }
+    if(parsed.securityFacts&&security)security.push({...parsed.securityFacts,sources:[],sinks:[],
+      direct:parsed.securityFacts.direct.map(s=>({...s,path,line:s.line+offset,column:s.column+(s.line===1?body.startPosition.column:0)}))});
     for (const flow of parsed.flows ?? []) {
       if (result.length >= 100) break;
       const nodes = flow.nodes.map(n => ({ ...n, path, line: n.line + offset }));

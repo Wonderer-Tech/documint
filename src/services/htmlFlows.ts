@@ -6,7 +6,7 @@ export function flowFragments(report: FlowReport | undefined, nonce: string) {
     toc: "", styles: "", script: "",
     markup: report?.partial ? "<p>Flow layout unavailable. Explore the source map below.</p>" : "",
   };
-  const { api: _api, database: _database, history: _history, complexity: _complexity, deadCode: _deadCode, cycles: _cycles, ...flowData } = report;
+  const { api: _api, database: _database, history: _history, complexity: _complexity, deadCode: _deadCode, cycles: _cycles, security: _security, ...flowData } = report;
   const data = JSON.stringify(flowData).replace(/</g, "\\u003c");
   return {
     toc: '<ul><li><a class="toc-link level-1" href="#dm-flows"><span class="toc-text">Flow explorer</span></a></li></ul>',

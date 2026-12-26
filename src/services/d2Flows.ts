@@ -1,3 +1,4 @@
+import { buildSecurityReport, securityCharts, type SecurityReport } from "./securityReport";
 import { buildDeadCodeReport, type DeadCodeReport } from "./deadCodeReport";
 import { buildComplexityReport, type ComplexityReport } from "./complexityReport";
 import { buildDatabaseEr, databaseErCharts, type DatabaseEr } from "./databaseEr";
@@ -32,6 +33,7 @@ export interface FlowReport {
   complexity?: ComplexityReport;
   deadCode?: DeadCodeReport;
   cycles?: CycleReport;
+  security?:SecurityReport;
 }
 
 function* projectCharts(project: ProjectAnalysis): Generator<Flow & { group: string }> {
@@ -130,10 +132,12 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
     report.complexity = buildComplexityReport(analysis.project);
     report.deadCode = buildDeadCodeReport(analysis.project);
     report.cycles = buildCircularDependencyReport(project);
+    report.security=buildSecurityReport(analysis.project);
     const omitted = Math.max(0, (analysis.project.callGraph?.entries.length ?? 0) - MAX_JOURNEYS);
     if (omitted) report.journeyOmitted = omitted;
     function* charts() {
       yield* circularDependencyCharts(report.cycles!);
+      yield* securityCharts(report.security!);
       yield* projectCharts(analysis.project);
       yield* databaseErCharts(report.database!);
     }

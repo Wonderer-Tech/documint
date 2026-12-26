@@ -1,3 +1,4 @@
+import { emptySecurity, type SecurityFacts } from "./securityFacts";
 import type { DependencyFacts } from "./dependencyFacts";
 import { deadUnavailable, type DeadFacts } from "./deadCode";
 import { analyzeBabelComplexity } from "./babelComplexity";
@@ -32,24 +33,26 @@ export function analyzeJavaScriptLikeFile(file: WorkspaceFile): FileAnalysis {
   const imports: SourceImport[] = [];
   const symbols: SourceSymbol[] = [];
   const environment = new Set<string>();
+  let documentationSource=file.content;
 
   const flows: Flow[] = [];
   let callFacts: CallFacts | undefined;
   let dependencyFacts: DependencyFacts | undefined;
+  let securityFacts:SecurityFacts=emptySecurity("unavailable","Babel AST","Complete parser/binding analysis unavailable.");
   let deadCode: DeadFacts = deadUnavailable("Complete Babel syntax/binding analysis unavailable.");
   let complexity: ComplexityFacts = unavailableComplexity("Incomplete or unsupported JavaScript/TypeScript syntax.");
   if (parsed) {
     // Do not publish call edges from recovered or incomplete syntax.
     if (parsed.end === file.content.length && !(parsed as t.File & { errors?: unknown[] }).errors?.length) {
       complexity = analyzeBabelComplexity(parsed.program);
-      try { const { deadCode: facts, dependencyFacts: dependencies, ...calls } = collectCallFacts(parsed.program, file.path); callFacts = calls; deadCode = facts; dependencyFacts = dependencies; }
+      try { const { deadCode: facts, dependencyFacts: dependencies, securityFacts: security, securityRedactions, ...calls } = collectCallFacts(parsed.program, file.path); callFacts = calls; deadCode = facts; dependencyFacts = dependencies; securityFacts = security; documentationSource=maskCredentialLiterals(file.content,securityRedactions); }
       catch (error) { if (!(error instanceof RangeError)) throw error; }
     }
     const explicitExportNames = collectExplicitExportNames(parsed.program);
     for (const statement of parsed.program.body) {
       collectStaticImport(statement, imports);
-      collectExplicitExportSymbols(statement, file.content, symbols);
-      collectTopLevelSymbols(statement, file.content, symbols, explicitExportNames);
+      collectExplicitExportSymbols(statement, documentationSource, symbols);
+      collectTopLevelSymbols(statement, documentationSource, symbols, explicitExportNames);
     }
     visitNodes(parsed.program, (node, parent) => {
       if (flows.length < 100) {
@@ -66,6 +69,7 @@ export function analyzeJavaScriptLikeFile(file: WorkspaceFile): FileAnalysis {
     ...(callFacts ? { callFacts } : {}),
     complexity,
     deadCode,
+    securityFacts,
     ...(dependencyFacts ? { dependencyFacts } : {}),
     ...(flows.length ? { flows } : {}),
     ...(parsed && parsed.end === file.content.length && !(parsed as t.File & { errors?: unknown[] }).errors?.length &&
@@ -90,6 +94,18 @@ export function analyzeJavaScriptLikeFile(file: WorkspaceFile): FileAnalysis {
   };
 }
 
+// Preserve Babel offsets and line positions while preventing recognized
+// credential literal values from entering generated symbol signatures.
+function maskCredentialLiterals(content:string,ranges:{start:number;end:number}[]):string{
+  if(!ranges.length)return content;
+  const chunks:string[]=[];let offset=0;
+  for(const r of [...ranges].sort((a,b)=>a.start-b.start)){
+    if(r.start<offset||r.end<=r.start||r.end>content.length)continue;
+    chunks.push(content.slice(offset,r.start+1),content.slice(r.start+1,r.end-1).replace(/[^\r\n]/g,"*"),content.slice(r.end-1,r.end));
+    offset=r.end;
+  }
+  chunks.push(content.slice(offset));return chunks.join("");
+}
 export function parseSource(file: WorkspaceFile): t.File | undefined {
   const extension = file.path.split(".").pop()?.toLowerCase() ?? "";
   const typed = ["ts", "tsx", "mts", "cts"].includes(extension);

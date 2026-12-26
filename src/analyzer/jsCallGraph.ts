@@ -1,3 +1,4 @@
+import { SecurityCollector, propertyName, securityLiteral, type SecurityFacts, type ApiOrigin } from "./securityFacts";
 import { collectDependencyFacts, dependencySite, literalModule, type DependencyFacts } from "./dependencyFacts";
 import { babelSite, babelUnreachable, deadFacts, moduleUses, type DeadFacts, type DeadSite } from "./deadCode";
 import { HTTP_METHODS, safeApiPattern, safeApiName, type ApiRouteRegistration, type ResolvedApiRoute, type ApiRouteFacts, type ApiRouter, type ApiRouterRef, type ApiHandlerEvidence, type ApiRequestLocation, type ApiResponseEvidence } from "./apiEvidence";
@@ -94,9 +95,11 @@ function children(node: t.Node): t.Node[] {
 
 // Two passes over one existing Babel tree: collect lexical bindings first,
 // then resolve calls. Calls through unknown/mutable values never use name matching.
-export function collectCallFacts(program: t.Program, path: string): CallFacts & { deadCode: DeadFacts; dependencyFacts: DependencyFacts } {
+export function collectCallFacts(program: t.Program, path: string): CallFacts & { deadCode: DeadFacts; dependencyFacts: DependencyFacts; securityFacts: SecurityFacts; securityRedactions:{start:number;end:number}[] } {
   const root = scopeOf(undefined, true);
   const data = new DataCollector<Scope>(path, (scope, name) => lookup(scope, name)?.data);
+  const security=new SecurityCollector<Scope>(path);
+  const securityParameters:{node:string;owner:string;line:number;column:number;entry:"route"|"event"}[]=[];
   const functions: CallFunction[] = [];
   const ids = new Map<t.Node, string>();
   const apiParameters = new Map<string, { request?: Binding; response?: Binding }>();
@@ -129,6 +132,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     return id;
   }
   function visit(node: t.Node, scope: Scope, caller: string, parent?: t.Node): void {
+    security.observe(node,scope,caller,parent);
     if (isFunction(node)) {
       const id = functionId(node, parent);
       if (node.type === "FunctionDeclaration" && node.id) {
@@ -170,7 +174,13 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
         const param = actual[index];
         return param?.type === "Identifier" ? parameters.bindings.get(param.name) : undefined;
       };
-      if (actual.length <= 4) apiParameters.set(id, { request: parameter(offset), response: parameter(offset + 1) });
+      if (actual.length <= 4) {
+        apiParameters.set(id, { request: parameter(offset), response: parameter(offset + 1) });
+        const request=parameter(offset)?.data, param=actual[offset];
+        if(request&&param)securityParameters.push({node:request,owner:id,line:lineOf(param),column:(param.loc?.start.column??0)+1,entry:"route"});
+      }
+      const event=parameter(0)?.data, first=actual[0];
+      if(event&&first)securityParameters.push({node:event,owner:id,line:lineOf(first),column:(first.loc?.start.column??0)+1,entry:"event"});
       for (const param of node.params) visit(param, parameters, id, node);
       // Body var bindings must not shadow default parameter initializers.
       const body = scopeOf(parameters, true);
@@ -616,7 +626,41 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     if(source===undefined)dependencyFacts.unknownDynamic++;
     else dependencyFacts.sites.push(dependencySite(node,source,/\.d\.(?:ts|mts|cts)$/i.test(path)?"type":"require"));
   }
-  return { functions, exports, stars, entries, api, deadCode, dependencyFacts, data: data.finish(unsafe, stars), calls: pending.map(({ caller, node, scope }) =>
+  const global=(name:string,scope:Scope)=>!lookup(scope,name)&&!globalDomWrites.has(name);
+  function origin(node:t.Node,scope:Scope,seen=new Set<Binding>(),depth=0):ApiOrigin|undefined{
+    if(depth>24)return;
+    node=unwrap(node);
+    if(node.type==="Identifier"){
+      const binding=lookup(scope,node.name);
+      if(!binding||binding.written||seen.has(binding))return;
+      if(binding.value&&"source" in binding.value)return {module:binding.value.source,api:binding.value.name};
+      if(binding.value&&"namespace" in binding.value)return {module:binding.value.namespace,api:"*"};
+      if(binding.alias){seen.add(binding);return origin(binding.alias.node,binding.alias.scope,seen,depth+1);}
+    }else if(node.type==="AwaitExpression")return origin(node.argument,scope,seen,depth+1);
+    else if(node.type==="MemberExpression"||node.type==="OptionalMemberExpression"){
+      const name=propertyName(node.property,node.computed),o=origin(node.object,scope,seen,depth+1);
+      if(o&&name)return {module:o.module,api:o.api+"."+name};
+    }else if(node.type==="CallExpression"||node.type==="NewExpression"){
+      if(node.type==="CallExpression"&&node.callee.type==="Identifier"&&node.callee.name==="require"&&global("require",scope)){
+        const module=securityLiteral(node.arguments[0]);if(module)return {module,api:"*"};
+      }
+      const o=origin(node.callee,scope,seen,depth+1);
+      if(o)return {module:o.module,api:o.api+"()"};
+    }
+  }
+  function securityParameter(node:t.Node,scope:Scope,owner:string,kind:"request"|"response",seen=new Set<Binding>()):boolean{
+    node=unwrap(node);
+    if(node.type!=="Identifier")return false;
+    const b=lookup(scope,node.name);
+    if(!b||b.written||seen.has(b)||seen.size>=128)return false;
+    if(b.alias){seen.add(b);return securityParameter(b.alias.node,b.alias.scope,owner,kind,seen);}
+    return b===apiParameters.get(owner)?.[kind];
+  }
+  const securityFacts=security.finish({global,origin:(node,scope)=>unsafe?undefined:origin(node,scope),parameter:securityParameter,
+    anchor:(node,scope,owner)=>data.securityAnchor(node,scope,owner),
+    transform:(input,call,scope,owner)=>data.securityTransform(input,call,scope,owner),
+    domElement:(node,scope)=>typeof domReceiver(node,scope)==="object"},unsafe,securityParameters);
+  return { functions, exports, stars, entries, api, deadCode, dependencyFacts, securityFacts, securityRedactions:security.redactions, data: data.finish(unsafe, stars), calls: pending.map(({ caller, node, scope }) =>
     ({ caller, target: reference(node.callee, scope), line: lineOf(node), column: (node.loc?.start.column ?? 0) + 1 })) };
 }
 

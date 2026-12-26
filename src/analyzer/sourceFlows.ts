@@ -14,6 +14,8 @@ export interface FlowNode {
 export interface FlowEdge { from: number; to: number; label: string; callSites?: { line: number; column: number }[]; dataSite?: { path: string; line: number; column: number } }
 export interface Flow {
   structure?: boolean;
+  securityId?:string;
+  securityPage?:number;
   cycleId?: string;
   cyclePage?: number;
   functionId?: string;

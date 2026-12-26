@@ -12,6 +12,7 @@ import "./configurationNamespace.test";
 import "./configurationPreference.test";
 import "./d2Flows.test";
 import "./circularDependencies.test";
+import "./securityVisualization.test";
 import "./languageFlows.test";
 import "./contextOutputBudget.test";
 import "./contextWindowPolicy.test";

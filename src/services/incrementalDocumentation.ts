@@ -8,7 +8,7 @@ import type { LocalDocumentationFile } from "./localDocumentationModel";
 import { renderLocalFileDocumentationFromModel } from "./localFileDocumentation";
 
 // Increment when persisted parser, rendering or layout semantics change.
-export const INCREMENTAL_DOCUMENTATION_VERSION = "incremental-v6";
+export const INCREMENTAL_DOCUMENTATION_VERSION = "incremental-v7";
 export const INCREMENTAL_DOCUMENTATION_CACHE_FILE = ".documint-incremental-cache.json";
 const MAX_BYTES = 32 * 1024 * 1024;
 const MAX_LAYOUTS = 2048;
@@ -115,7 +115,7 @@ export class IncrementalDocumentation {
 
   async languageFlows(file: WorkspaceFile, parse: () => Promise<LanguageAnalysis>): Promise<LanguageAnalysis> {
     const record = this.files.get(file.path);
-    if (record?.key === sourceKey(file) && Array.isArray(record.languageAnalysis?.flows) && record.languageAnalysis?.complexity && record.languageAnalysis?.deadCode) {
+    if (record?.key === sourceKey(file) && Array.isArray(record.languageAnalysis?.flows) && record.languageAnalysis?.complexity && record.languageAnalysis?.deadCode && record.languageAnalysis?.securityFacts) {
       this.stats.flowsReused++;
       return clone(record.languageAnalysis!);
     }

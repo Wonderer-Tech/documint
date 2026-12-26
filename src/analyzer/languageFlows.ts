@@ -1,3 +1,5 @@
+import { analyzeTreeSecurity } from "./treeSecurity";
+import { emptySecurity, MAX_DIRECT_SECURITY, type SecurityFacts } from "./securityFacts";
 import { analyzeTreeDeadCode } from "./treeDeadCode";
 import { deadFacts, deadUnavailable, deadNotApplicable, type DeadFacts } from "./deadCode";
 import { analyzeSqlComplexity } from "./sqlComplexity";
@@ -44,14 +46,15 @@ export async function withLanguageTree<T>(file: WorkspaceFile, grammar: string, 
   } finally { parser.delete(); }
 }
 
-export interface LanguageAnalysis { flows: Flow[]; complexity: ComplexityFacts; deadCode: DeadFacts }
+export interface LanguageAnalysis { flows: Flow[]; complexity: ComplexityFacts; deadCode: DeadFacts; securityFacts:SecurityFacts }
 async function parseFile(file: WorkspaceFile, grammar: string): Promise<LanguageAnalysis> {
   return withLanguageTree(file, grammar, root => {
     const flows = grammar === "sql" ? sqlFlows(file.content, file.path) :
       treeFlows(root,file.path,file.language);
     const scripts: ComplexityFacts[] = [];
     const scriptDead: DeadFacts[] = [];
-    if (grammar === "html" || grammar === "xml") flows.push(...scriptFlows(root,file.path,scripts,scriptDead));
+    const scriptSecurity:SecurityFacts[]=[];
+    if (grammar === "html" || grammar === "xml") flows.push(...scriptFlows(root,file.path,scripts,scriptDead,scriptSecurity));
     if (grammar === "xml") flows.push(...xsltFlows(root,file.path));
     if (structural.has(grammar)) {
       const structure = structureFlow(root,file.path,grammar);
@@ -75,7 +78,19 @@ async function parseFile(file: WorkspaceFile, grammar: string): Promise<Language
       structural.has(grammar)&&grammar!=="scss" ? deadNotApplicable("Declarative structure or unsupported procedural dialect.") :
       analyzeTreeDeadCode(root,file.language);
     if(scriptDead.length)deadCode.omitted+=scriptDead.reduce((n,x)=>n+x.omitted,0);
-    return {flows:flows.slice(0,100),complexity,deadCode};
+    const securityFacts=analyzeTreeSecurity(root,file.path,file.language);
+    for(const facts of scriptSecurity){
+      securityFacts.direct.push(...facts.direct);
+      securityFacts.omitted+=facts.omitted;
+    }
+    const excess=Math.max(0,securityFacts.direct.length-MAX_DIRECT_SECURITY);
+    securityFacts.direct=securityFacts.direct.slice(0,MAX_DIRECT_SECURITY);securityFacts.omitted+=excess;
+    if(scriptSecurity.length){
+      securityFacts.state="limited";securityFacts.method+=" + embedded Babel AST";
+      securityFacts.reason="Literal checks and embedded script direct rules only; no cross-script taint resolution."+
+        (scriptSecurity.some(s=>s.state==="unavailable")?" Some scripts could not be parsed.":"");
+    }
+    return {flows:flows.slice(0,100),complexity,deadCode,securityFacts};
   });
 }
 
@@ -100,7 +115,7 @@ export async function analyzeLanguageFlows(project: ProjectAnalysis, files: Work
         console.warn("[DocuMint] Flow analysis unavailable for " + grammar,
           error instanceof Error ? error.name : "Parser error");
         partial = true;
-        analyzed.push({...file,complexity:unavailableComplexity("Language parser unavailable."),deadCode:deadUnavailable("Language parser unavailable.")});
+        analyzed.push({...file,complexity:unavailableComplexity("Language parser unavailable."),deadCode:deadUnavailable("Language parser unavailable."),securityFacts:emptySecurity("unavailable","Tree-sitter","Language parser unavailable.")});
         continue;
       }
     }

@@ -92,6 +92,11 @@ export class DataCollector<S> {
     this.work.push(() => { this.expression(node, scope, owner); });
   }
 
+  securityAnchor(node:t.Node,scope:S,owner:string):string { return this.expression(node,scope,owner); }
+  securityTransform(input:t.Node,call:t.CallExpression|t.OptionalCallExpression,scope:S,owner:string){
+    this.connect(this.expression(input,scope,owner),this.expression(call,scope,owner),"recognized value transformation",call);
+  }
+
   private expression(node: t.Node, scope: S, owner: string): string {
     switch (node.type) {
       case "TSAsExpression": case "TSSatisfiesExpression": case "TSNonNullExpression":
