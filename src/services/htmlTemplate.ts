@@ -1,3 +1,4 @@
+import { deadCodeFragments } from "./htmlDeadCode";
 import { complexityFragments } from "./htmlComplexity";
 import { gitHistoryFragments } from "./htmlGitHistory";
 import { databaseErFragments } from "./htmlDatabaseEr";
@@ -66,6 +67,7 @@ export function generateHtmlTemplate(options: HtmlTemplateOptions): string {
     scriptNonce,
   );
   const flows = flowFragments(options.flows, scriptNonce);
+  const deadCode = deadCodeFragments(options.flows, scriptNonce);
   const complexity = complexityFragments(options.flows, scriptNonce);
   const history = gitHistoryFragments(options.flows?.history, scriptNonce);
   const er = databaseErFragments(options.flows, scriptNonce);
@@ -129,6 +131,7 @@ ${HTML_BASE_STYLES}
     ${er.styles}
     ${history.styles}
     ${complexity.styles}
+    ${deadCode.styles}
     ${mindMap.styles}
   </style>
 </head>
@@ -172,7 +175,7 @@ ${HTML_BASE_STYLES}
         <input class="sidebar-filter" id="sidebarFilter" type="search" placeholder="Filter sections..." autocomplete="off" spellcheck="false">
       </div>
       <div class="sidebar-label legacy-hidden">Contents</div>
-      <nav class="toc-nav" id="tocNav">${apiExplorer.toc}${er.toc}${history.toc}${complexity.toc}${flows.toc}${localCodeMapToc}${mindMap.tocHtml}${options.tocHtml}</nav>
+      <nav class="toc-nav" id="tocNav">${apiExplorer.toc}${er.toc}${history.toc}${complexity.toc}${deadCode.toc}${flows.toc}${localCodeMapToc}${mindMap.tocHtml}${options.tocHtml}</nav>
     </div>
   </aside>
 
@@ -184,6 +187,7 @@ ${HTML_BASE_STYLES}
     ${er.markup}
     ${history.markup}
     ${complexity.markup}
+    ${deadCode.markup}
     ${flows.markup}
     <div class="stats-banner">${statsHtml}</div>
     ${localCodeMap.markup}
@@ -218,6 +222,7 @@ ${buildHtmlBaseScript({ highlightThemeDark, highlightThemeLight })}
   ${er.script}
   ${history.script}
   ${complexity.script}
+  ${deadCode.script}
   <footer class="doc-footer">
     <div class="doc-footer-inner">
       ${footerLogoHtml}

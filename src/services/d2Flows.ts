@@ -1,3 +1,4 @@
+import { buildDeadCodeReport, type DeadCodeReport } from "./deadCodeReport";
 import { buildComplexityReport, type ComplexityReport } from "./complexityReport";
 import { buildDatabaseEr, databaseErCharts, type DatabaseEr } from "./databaseEr";
 import { buildApiExplorer, type ApiExplorer } from "./apiExplorer";
@@ -29,6 +30,7 @@ export interface FlowReport {
   database?: DatabaseEr;
   history?: import("./gitHistory").GitHistory;
   complexity?: ComplexityReport;
+  deadCode?: DeadCodeReport;
 }
 
 function* projectCharts(project: ProjectAnalysis): Generator<Flow & { group: string }> {
@@ -149,6 +151,7 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
     const analysis = await analyzeLanguageFlows(project, files, cancelled, incremental);
     report.partial = analysis.partial;
     report.complexity = buildComplexityReport(analysis.project);
+    report.deadCode = buildDeadCodeReport(analysis.project);
     const omitted = Math.max(0, (analysis.project.callGraph?.entries.length ?? 0) - MAX_JOURNEYS);
     if (omitted) report.journeyOmitted = omitted;
     function* charts() {

@@ -1,10 +1,11 @@
+import type { DeadFacts } from "./deadCode";
 import type { ComplexityFacts, RoutineComplexity } from "./complexity";
 import type { Node } from "web-tree-sitter";
 import type { Flow } from "./sourceFlows";
 import { analyzeJavaScriptLikeFile } from "./typescriptSourceAnalyzer";
 import { controlFlow, type Step } from "./flowGraph";
 
-export function scriptFlows(root: Node, path: string, complexity?: ComplexityFacts[]): Flow[] {
+export function scriptFlows(root: Node, path: string, complexity?: ComplexityFacts[], deadCode?: DeadFacts[]): Flow[] {
   const result: Flow[] = [];
   for (const script of root.descendantsOfType(["script_element", "element"])) {
     const tag = script.firstNamedChild;
@@ -19,6 +20,11 @@ export function scriptFlows(root: Node, path: string, complexity?: ComplexityFac
     if (parsed.complexity && complexity) {
       const relocate = (r: RoutineComplexity) => ({ ...r, line:r.line+offset, endLine:r.endLine+offset, sites:r.sites.map(s=>({...s,line:s.line+offset})) });
       complexity.push({...parsed.complexity,routines:parsed.complexity.routines.map(relocate)});
+    }
+    if(parsed.deadCode&&deadCode){
+      deadCode.push({...parsed.deadCode,exports:undefined,imports:undefined,
+        sites:parsed.deadCode.sites.filter(s=>s.kind==="unreachable").map(s=>({...s,line:s.line+offset,endLine:s.endLine+offset,
+          column:s.column+(s.line===1?body.startPosition.column:0),evidenceLine:s.evidenceLine===undefined?undefined:s.evidenceLine+offset}))});
     }
     for (const flow of parsed.flows ?? []) {
       if (result.length >= 100) break;

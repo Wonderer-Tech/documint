@@ -40,6 +40,7 @@ import "./apiExplorer.test";
 import "./databaseEr.test";
 import "./gitHistory.test";
 import "./complexity.test";
+import "./deadCode.test";
 import "./localDocumentationDocument.test";
 import "./localFailureFacts.test";
 import "./localDocumentationModel.test";

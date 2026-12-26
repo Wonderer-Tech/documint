@@ -1,7 +1,8 @@
+import { babelSite, babelUnreachable, deadFacts, moduleUses, type DeadFacts, type DeadSite } from "./deadCode";
 import { HTTP_METHODS, safeApiPattern, safeApiName, type ApiRouteRegistration, type ResolvedApiRoute, type ApiRouteFacts, type ApiRouter, type ApiRouterRef, type ApiHandlerEvidence, type ApiRequestLocation, type ApiResponseEvidence } from "./apiEvidence";
 import { DataCollector, type DataFacts } from "./jsDataFlow";
 import { relativeModulePath } from "./jsModuleResolution";
-import { VISITOR_KEYS } from "@babel/types";
+import { VISITOR_KEYS, isReferenced } from "@babel/types";
 import type * as t from "@babel/types";
 import type { ProjectAnalysis } from "./sourceAnalyzer";
 
@@ -92,7 +93,7 @@ function children(node: t.Node): t.Node[] {
 
 // Two passes over one existing Babel tree: collect lexical bindings first,
 // then resolve calls. Calls through unknown/mutable values never use name matching.
-export function collectCallFacts(program: t.Program, path: string): CallFacts {
+export function collectCallFacts(program: t.Program, path: string): CallFacts & { deadCode: DeadFacts } {
   const root = scopeOf(undefined, true);
   const data = new DataCollector<Scope>(path, (scope, name) => lookup(scope, name)?.data);
   const functions: CallFunction[] = [];
@@ -104,6 +105,11 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
   const receiverWrites: { node: t.Node; scope: Scope }[] = [];
   const writes: { name: string; scope: Scope }[] = [];
   const stars: string[] = [];
+  const candidates: { name:string; node:t.Node; scope:Scope; binding:Binding }[] = [];
+  const reads: { name:string; scope:Scope }[] = [];
+  const candidate = (name:string,node:t.Node,scope:Scope,binding:Binding) => {
+    if (scope !== root || program.sourceType === "module") candidates.push({name,node,scope,binding});
+  };
   const moduleId = path + ":module";
   functions.push({ id: moduleId, name: "(module)", path, line: 1 });
   let unsafe = false;
@@ -125,7 +131,9 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
     if (isFunction(node)) {
       const id = functionId(node, parent);
       if (node.type === "FunctionDeclaration" && node.id) {
-        bind(scope, node.id.name, { value: { id } });
+        const binding:Binding = { value:{id} };
+        bind(scope,node.id.name,binding);
+        if(!sloppyScript || scope.variable)candidate(node.id.name,node,scope,binding);
         if (sloppyScript && !scope.variable) {
           // Annex B block-level declarations can replace an outer var binding.
           // Never claim a particular conditional outer implementation.
@@ -175,6 +183,11 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
       if ("decorators" in node) for (const decorator of node.decorators ?? []) visit(decorator, scope, caller, node);
       return;
     }
+    if (node.type === "Identifier" && parent && isReferenced(node,parent))
+      reads.push({name:node.name,scope});
+    // JSX components are identifier references, including namespace/member
+    // roots. Treat all JSX names conservatively as reads.
+    if (node.type === "JSXIdentifier") reads.push({name:node.name,scope});
     if (node.type === "ImportDeclaration") {
       if (node.importKind === "type" || node.importKind === "typeof") return;
       for (const spec of node.specifiers) {
@@ -202,6 +215,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
             else binding.alias = { node: init, scope };
           }
           bind(target, name, binding);
+          if(binding.value&&"id" in binding.value&&init)candidate(name,init,target,binding);
           const actual = target.bindings.get(name)?.data;
           if (actual) dataTargets.push(actual);
         }
@@ -581,7 +595,18 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts {
       }
     }
   }
-  return { functions, exports, stars, entries, api, data: data.finish(unsafe, stars), calls: pending.map(({ caller, node, scope }) =>
+  const referenced = new Set(reads.map(r=>lookup(r.scope,r.name)));
+  const exportedIds = new Set(exports.flatMap(e=>e.target&&"id" in e.target?[e.target.id]:[]));
+  const unused:DeadSite[] = [];
+  if(!unsafe) for(const c of candidates) {
+    if(c.scope.bindings.get(c.name)!==c.binding||c.binding.written||referenced.has(c.binding)||
+      (c.binding.value&&"id" in c.binding.value&&exportedIds.has(c.binding.value.id)))continue;
+    unused.push(babelSite(c.node,"unused-function",c.name,
+      "No lexical value reference found in the parsed module. Indirect or external use may still exist."));
+  }
+  const deadCode = {...deadFacts("Babel AST + lexical bindings",[...babelUnreachable(program),...unused]),...moduleUses(program),
+    ...(unsafe?{reason:"Dynamic scope (eval/with): unused local function checks suppressed."}:{})};
+  return { functions, exports, stars, entries, api, deadCode, data: data.finish(unsafe, stars), calls: pending.map(({ caller, node, scope }) =>
     ({ caller, target: reference(node.callee, scope), line: lineOf(node), column: (node.loc?.start.column ?? 0) + 1 })) };
 }
 

@@ -1,0 +1,40 @@
+import type { ProjectAnalysis } from "../analyzer/sourceAnalyzer";
+import { deadNotApplicable, MAX_DEAD_SITES, type DeadSite, type DeadFacts } from "../analyzer/deadCode";
+import { relativeModulePath } from "../analyzer/jsModuleResolution";
+
+export interface DeadCodeFile {
+  path:string; language:string; state:DeadFacts["state"]; method:string; reason?:string; sites:DeadSite[]; omitted:number;
+}
+export interface DeadCodeReport { files:DeadCodeFile[]; exportChecksSuppressed:boolean }
+export function buildDeadCodeReport(project:ProjectAnalysis):DeadCodeReport{
+  const normalize=(s:string)=>s.replace(/\\/g,"/");
+  const paths=new Set(project.files.map(f=>normalize(f.path)));
+  const parsed=new Set(project.files.filter(f=>f.deadCode?.exports).map(f=>normalize(f.path)));
+  const usage=new Map<string,Set<string>>();
+  const all=new Set<string>();
+  // Dynamic module loaders have unknown targets. Suppress export candidates
+  // rather than pretending a missing static import proves non-use.
+  const exportChecksSuppressed=project.files.some(f=>f.deadCode?.dynamicImports);
+  for(const f of project.files)for(const use of f.deadCode?.imports??[]){
+    const path=relativeModulePath(normalize(f.path),use.source,paths,parsed);
+    if(!path)continue;
+    if(use.name===undefined)all.add(path);
+    else{
+      if(!usage.has(path))usage.set(path,new Set());
+      usage.get(path)!.add(use.name);
+    }
+  }
+  return {exportChecksSuppressed,files:project.files.map(f=>{
+    const facts=f.deadCode??deadNotApplicable("No dead-code parser available for this file.");
+    const path=normalize(f.path),sites=[...facts.sites];
+    if(!exportChecksSuppressed&&!all.has(path)){
+      for(const e of facts.exports??[]){
+        if(usage.get(path)?.has(e.name))continue;
+        sites.push({...e,kind:"unobserved-export",reason:"No matching static import or re-export found in the scanned selection. Public APIs, framework conventions and external consumers may use this export."});
+      }
+    }
+    sites.sort((a,b)=>Number(b.kind==="unreachable")-Number(a.kind==="unreachable")||a.line-b.line||a.column-b.column);
+    return {path:f.path,language:f.language,state:facts.state,method:facts.method,reason:facts.reason,
+      sites:sites.slice(0,MAX_DEAD_SITES),omitted:facts.omitted+Math.max(0,sites.length-MAX_DEAD_SITES)};
+  }).sort((a,b)=>b.sites.length-a.sites.length||a.path.localeCompare(b.path))};
+}

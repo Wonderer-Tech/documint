@@ -1,3 +1,4 @@
+import { deadUnavailable, type DeadFacts } from "./deadCode";
 import { analyzeBabelComplexity } from "./babelComplexity";
 import { unavailableComplexity, type ComplexityFacts } from "./complexity";
 import { collectCallFacts, type CallFacts } from "./jsCallGraph";
@@ -33,12 +34,13 @@ export function analyzeJavaScriptLikeFile(file: WorkspaceFile): FileAnalysis {
 
   const flows: Flow[] = [];
   let callFacts: CallFacts | undefined;
+  let deadCode: DeadFacts = deadUnavailable("Complete Babel syntax/binding analysis unavailable.");
   let complexity: ComplexityFacts = unavailableComplexity("Incomplete or unsupported JavaScript/TypeScript syntax.");
   if (parsed) {
     // Do not publish call edges from recovered or incomplete syntax.
     if (parsed.end === file.content.length && !(parsed as t.File & { errors?: unknown[] }).errors?.length) {
       complexity = analyzeBabelComplexity(parsed.program);
-      try { callFacts = collectCallFacts(parsed.program, file.path); }
+      try { const { deadCode: facts, ...calls } = collectCallFacts(parsed.program, file.path); callFacts = calls; deadCode = facts; }
       catch (error) { if (!(error instanceof RangeError)) throw error; }
     }
     const explicitExportNames = collectExplicitExportNames(parsed.program);
@@ -61,6 +63,7 @@ export function analyzeJavaScriptLikeFile(file: WorkspaceFile): FileAnalysis {
   return {
     ...(callFacts ? { callFacts } : {}),
     complexity,
+    deadCode,
     ...(flows.length ? { flows } : {}),
     ...(parsed && parsed.end === file.content.length && !(parsed as t.File & { errors?: unknown[] }).errors?.length &&
       !parsed.program.directives.length && parsed.program.body.every(statement => {
