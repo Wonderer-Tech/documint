@@ -202,12 +202,12 @@ export const flowScript = String.raw`
         choices.append(button);
         appendEvidence(choices,option.dataSite,option.label);
       }
-    } else if (chart.group === 'Data flow' || chart.group === 'Database ER' || chart.group === 'Security') {
+    } else if (chart.group === 'Data flow' || chart.group === 'Database ER' || (chart.group === 'Security' || chart.group === 'Coverage')) {
       for (const option of chart.edges.filter(e => e.from === id || e.to === id)) {
         const outgoing = option.from === id;
         const peer = chart.nodes[outgoing ? option.to : option.from];
         const button = document.createElement('button');
-        button.textContent = (chart.group === 'Database ER' ? (outgoing ? 'References: ' : 'Referenced by: ') : (outgoing ? 'Flows to: ' : 'From: ')) + peer.label;
+        button.textContent = (chart.group === 'Database ER' ? (outgoing ? 'References: ' : 'Referenced by: ') : chart.group === 'Coverage' ? (outgoing ? 'Routine: ' : 'File: ') : (outgoing ? 'Flows to: ' : 'From: ')) + peer.label;
         button.title = option.label;
         button.onclick = () => {
           pause(); history.push({id:current,edge:option}); show(outgoing ? option.to : option.from,option);
@@ -251,8 +251,8 @@ export const flowScript = String.raw`
       choices.append(back);
     }
     get('prev').disabled = !history.length;
-    get('next').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || chart.group === 'Database ER' || chart.group === 'Security' ? true : directedWalk() ? edges.length !== 1 : current === nodes.length - 1;
-    get('play').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || chart.group === 'Database ER' || chart.group === 'Security' || nodes.length === 1 || (chart.group === 'Execution' && edges.length > 1) || ((chart.group === 'Feature journey' || chart.group === 'Change impact') && edges.length !== 1);
+    get('next').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || chart.group === 'Database ER' || (chart.group === 'Security' || chart.group === 'Coverage') ? true : directedWalk() ? edges.length !== 1 : current === nodes.length - 1;
+    get('play').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || chart.group === 'Database ER' || (chart.group === 'Security' || chart.group === 'Coverage') || nodes.length === 1 || (chart.group === 'Execution' && edges.length > 1) || ((chart.group === 'Feature journey' || chart.group === 'Change impact') && edges.length !== 1);
   }
   function step(edge) {
     const edges = outgoing();
@@ -349,6 +349,7 @@ export const flowScript = String.raw`
     get('mode').textContent = chart.group === 'Change impact' ? 'Static impact / shortest-path preview · dependency → dependent' : chart.group === 'Execution' ? 'D2  /  Possible path · static analysis' :
       chart.group === 'Feature journey' ? 'D2  /  Possible feature reachability · not runtime order' :
       chart.group === 'Data flow' ? 'D2  /  Possible value dependencies · not execution order' :
+      chart.group === 'Coverage' ? 'D2  /  Measured test sites · not execution order' :
       chart.group === 'Security' ? 'D2  /  Possible source-to-sink dependency · not runtime execution' :
       chart.group === 'Calls' ? 'D2  /  Static calls · resolved caller to callee, not execution order' :
       chart.group === 'Database ER' ? 'D2  /  Declared database relationships · referencing → referenced entity' :

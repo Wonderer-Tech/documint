@@ -16,6 +16,8 @@ export interface Flow {
   structure?: boolean;
   securityId?:string;
   securityPage?:number;
+  coveragePath?:string;
+  coveragePage?:number;
   cycleId?: string;
   cyclePage?: number;
   functionId?: string;

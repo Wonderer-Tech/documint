@@ -18,6 +18,22 @@ with sync_playwright() as playwright:
     def control(name):
         return panel.locator(f'[data-df="{name}"]')
 
+    coverage = page.locator("#dm-coverage")
+    expect(coverage.locator('[data-tc="summary"]')).to_contain_text("50.0%")
+    coverage.locator('[data-tc="search"]').fill("src/form.ts")
+    expect(coverage.locator('[data-tc="detail"]')).to_contain_text("submitForm")
+    expect(coverage.locator('[data-tc="detail"]')).to_contain_text("retry")
+    coverage.get_by_role("combobox", name="Measured site status").select_option("uncovered")
+    expect(coverage.locator('.tc-row').filter(has_text="Line 4")).to_be_visible()
+    expect(coverage.locator('.tc-row').filter(has_text="Line 3")).to_have_count(0)
+    coverage.get_by_role("button", name="D2 coverage graph 1").click()
+    expect(control("play")).to_be_disabled()
+    expect(control("next")).to_be_disabled()
+    coverage.locator('[data-tc="view"]').select_option("report-0")
+    expect(coverage.get_by_role("button", name="D2 coverage graph 1")).to_have_count(0)
+    coverage.locator('[data-tc="search"]').fill("src/caller.ts")
+    expect(coverage.locator('[data-tc="detail"]')).to_contain_text("Unknown")
+
     panel.locator("input").fill("Execution submitForm")
     expect(control("detail")).to_have_text("submitForm")
     control("speed").select_option("2")

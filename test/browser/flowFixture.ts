@@ -24,7 +24,7 @@ export function retry() {
   { path: "src/dead.ts", language: "typescript", content: "export {};\nfunction unusedHelper() {}\nexport function check(){ return 1; save(); }" },
   { path: "src/api.ts", language: "typescript", content: 'import express from "express"; import {run} from "./caller"; const app = express(); app.post("/login", run); app.get("/other", run, () => run(1));' }];
   const project = new SourceAnalyzer().analyzeProject(files);
-  const flows = await buildFlowReport(project, () => false, files);
+  const flows = await buildFlowReport(project, () => false, files, undefined, {reports:[{path:"coverage/lcov.info",content:"SF:src/form.ts\nDA:3,1\nDA:4,0\nDA:5,1\nDA:8,0\nend_of_record\n"}]});
   if (flows.partial || !flows.charts.length) throw new Error("D2 layout failed");
   flows.history = {state:"available",head:"b".repeat(40),shallow:false,scoped:false,truncated:false,omittedChanges:0,inspected:2,
     commits:[

@@ -1,4 +1,6 @@
 import { loadIncrementalDocumentation, saveIncrementalDocumentation, writeAtomicCache } from "./incrementalDocumentationStorage";
+import {readCoverageInputs} from "./coverageInputs";
+import {coverageFingerprint} from "./coverageReport";
 import { readGitHistory, gitHistoryFingerprint } from "./gitHistory";
 import { buildFlowReport } from "./d2Flows";
 import { readProjectInputs } from "./projectInputs";
@@ -84,10 +86,12 @@ export class LocalDocumentationGenerator {
     const projectInputs = await readProjectInputs(workspaceFolder);
     const history = await readGitHistory(workspaceFolder, options.targetPaths?.length ? files.map(f => f.path) : undefined, this.cancellationToken);
     this.throwIfCancelled("parse");
+    const coverage = await readCoverageInputs(workspaceFolder,files,{reportPaths:getDocuMintConfiguration(workspaceFolder.uri).get<string[]>("coverageReportPaths"),sourceRoots:getDocuMintConfiguration(workspaceFolder.uri).get<string[]>("coverageSourceRoots")},this.cancellationToken);
+    this.throwIfCancelled("parse");
     const cacheKey = buildLocalDocumentationCacheKey(
       workspaceFolder.name,
       files,
-      { ...projectInputs, mindMap, gitHistory: gitHistoryFingerprint(history) },
+      { ...projectInputs, mindMap, gitHistory: gitHistoryFingerprint(history), coverage:coverageFingerprint(coverage) },
     );
 
     this.report({
@@ -140,7 +144,7 @@ export class LocalDocumentationGenerator {
     });
 
     const flows = outputFormat === "markdown" ? undefined :
-      await buildFlowReport(project, () => !!this.cancellationToken?.isCancellationRequested, files, incremental);
+      await buildFlowReport(project, () => !!this.cancellationToken?.isCancellationRequested, files, incremental, coverage);
     if (flows && history) flows.history = history;
     this.throwIfCancelled("format");
     const document = buildLocalDocumentationDocument(

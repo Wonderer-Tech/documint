@@ -9,6 +9,7 @@ import {
   getLanguageFromPath,
   getTargetExtensions,
   isInsideWorkspace,
+  isCoverageArtifactPath,
   isRelativePathInsideExcludedDirectory,
   normalizeFsPath,
 } from "./scannerPolicy";
@@ -113,6 +114,7 @@ export class WorkspaceScanner {
       .filter((p) => p.startsWith("**/") && p.endsWith("/**"))
       .map((p) => p.replace(/^\*\*\//, "").replace(/\/\*\*$/, ""));
 
+    const coveragePaths = new Set((getDocuMintConfiguration(workspaceFolder.uri).get<string[]>("coverageReportPaths") ?? []).map(p => p.replace(/\\/g, "/")));
     for (const uri of allFiles) {
       const normalizedPath = normalizeFsPath(uri.fsPath);
       const isExplicitFile = explicitFiles.has(normalizedPath);
@@ -128,7 +130,7 @@ export class WorkspaceScanner {
         !isExplicitFile &&
         isRelativePathInsideExcludedDirectory(relativePath, excludedDirs);
 
-      if (shouldSkip) {
+      if (shouldSkip || isCoverageArtifactPath(relativePath) || coveragePaths.has(relativePath)) {
         continue;
       }
 

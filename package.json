@@ -277,6 +277,14 @@
           ],
           "description": "Additional source-scan exclusions used by both AI and Local modes."
         },
+        "documint.coverageReportPaths": {
+          "type": "array", "items": {"type": "string"}, "default": [],
+          "description": "Workspace-relative coverage report files. Empty discovers standard LCOV, Istanbul, coverage.py, Cobertura, JaCoCo and Go reports."
+        },
+        "documint.coverageSourceRoots": {
+          "type": "array", "items": {"type": "string"}, "default": [],
+          "description": "Additional report source prefixes (including CI absolute paths or module prefixes) for unambiguous local coverage mapping."
+        },
         "documint.customApiEndpoint": {
           "type": "string",
           "description": "AI mode only: custom OpenAI-compatible chat completions URL, for example https://api.example.com/v1/chat/completions"

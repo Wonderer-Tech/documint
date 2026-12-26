@@ -1,3 +1,4 @@
+import {coverageFragments} from "./htmlCoverage";
 import { securityFragments } from "./htmlSecurity";
 import { circularDependencyFragments } from "./htmlCircularDependencies";
 import { deadCodeFragments } from "./htmlDeadCode";
@@ -69,6 +70,7 @@ export function generateHtmlTemplate(options: HtmlTemplateOptions): string {
     scriptNonce,
   );
   const flows = flowFragments(options.flows, scriptNonce);
+  const coverage = coverageFragments(options.flows, scriptNonce);
   const security = securityFragments(options.flows, scriptNonce);
   const cycles = circularDependencyFragments(options.flows, scriptNonce);
   const deadCode = deadCodeFragments(options.flows, scriptNonce);
@@ -138,6 +140,7 @@ ${HTML_BASE_STYLES}
     ${deadCode.styles}
     ${cycles.styles}
     ${security.styles}
+    ${coverage.styles}
     ${mindMap.styles}
   </style>
 </head>
@@ -181,7 +184,7 @@ ${HTML_BASE_STYLES}
         <input class="sidebar-filter" id="sidebarFilter" type="search" placeholder="Filter sections..." autocomplete="off" spellcheck="false">
       </div>
       <div class="sidebar-label legacy-hidden">Contents</div>
-      <nav class="toc-nav" id="tocNav">${apiExplorer.toc}${er.toc}${history.toc}${complexity.toc}${deadCode.toc}${cycles.toc}${security.toc}${flows.toc}${localCodeMapToc}${mindMap.tocHtml}${options.tocHtml}</nav>
+      <nav class="toc-nav" id="tocNav">${apiExplorer.toc}${er.toc}${history.toc}${complexity.toc}${deadCode.toc}${cycles.toc}${security.toc}${coverage.toc}${flows.toc}${localCodeMapToc}${mindMap.tocHtml}${options.tocHtml}</nav>
     </div>
   </aside>
 
@@ -196,6 +199,7 @@ ${HTML_BASE_STYLES}
     ${deadCode.markup}
     ${cycles.markup}
     ${security.markup}
+    ${coverage.markup}
     ${flows.markup}
     <div class="stats-banner">${statsHtml}</div>
     ${localCodeMap.markup}
@@ -233,6 +237,7 @@ ${buildHtmlBaseScript({ highlightThemeDark, highlightThemeLight })}
   ${deadCode.script}
   ${cycles.script}
   ${security.script}
+  ${coverage.script}
   <footer class="doc-footer">
     <div class="doc-footer-inner">
       ${footerLogoHtml}

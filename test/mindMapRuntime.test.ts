@@ -1,3 +1,4 @@
+import {coverageFingerprint,type CoverageInputs} from "../src/services/coverageReport";
 import { buildFlowReport } from "../src/services/d2Flows";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -118,6 +119,8 @@ function boundary() {
     "../types": { DocumentationError },
     "../outputDirectory": { DOCUMINT_OUTPUT_DIRECTORY: "documint" },
     "./d2Flows": { buildFlowReport },
+    "./coverageInputs": {readCoverageInputs:async()=>({reports:[]})},
+    "./coverageReport": {coverageFingerprint},
     "./gitHistory": { readGitHistory: async () => undefined, gitHistoryFingerprint: () => undefined },
     "./htmlTemplate": { generateHtmlTemplate },
     "./localDocumentationModel": { buildLocalDocumentationModel },
@@ -148,8 +151,9 @@ function boundary() {
   return { storage, writes, settings, token, dependencies };
 }
 
-function aiRuntime(history?: import("../src/services/gitHistory").GitHistory) {
+function aiRuntime(history?: import("../src/services/gitHistory").GitHistory,coverage?:CoverageInputs) {
   const state = boundary();
+  if(coverage)state.dependencies["./coverageInputs"]={readCoverageInputs:async()=>coverage};
   if (history) state.dependencies["./gitHistory"] = { readGitHistory: async () => history };
   const rawCalls: Array<Record<string, any>> = [];
   const selectedProviders: string[] = [];
@@ -226,6 +230,8 @@ test("AI and Local generate identical visual payloads without map inference, inc
   const securityData = (value:string) => /id="sv-data">(.+?)<\/script>/.exec(value)?.[1];
   assert.ok(securityData(html));
   assert.equal(securityData(html),securityData(local.html));
+  const coverageData=(value:string)=>/id="tc-data">(.+?)<\/script>/.exec(value)?.[1];
+  assert.ok(coverageData(html));assert.equal(coverageData(html),coverageData(local.html));
   assert.ok(JSON.parse(flowData(html)!).impact.files.length > 0);
   assert.ok(JSON.parse(flowData(html)!).impact.functions.length > 0);
   assert.ok(JSON.parse(flowData(html)!).charts.some((chart: { group: string }) => chart.group === "Data flow"));
@@ -574,4 +580,27 @@ test("Git history is identical in Local and AI HTML, never invokes inference, an
   history=makeHistory("b".repeat(40),"New HEAD-only fixture");
   await local.generateDocumentation(workspace,{outputFormat:"html"});
   assert.match(getHistory(state.storage.get(paths.html)!.toString())!,/New HEAD-only fixture/);
+});
+
+test("Coverage report changes refresh Local HTML without new AI calls and both modes share exact measured data",async()=>{
+ const input=(hits:number):CoverageInputs=>({reports:[{path:"coverage/lcov.info",content:"SF:src/main.ts\nDA:2,"+hits+"\nend_of_record\n"}]});
+ let coverage=input(1);
+ const ai=aiRuntime(undefined,coverage),ap=await ai.run();
+ const state=boundary();
+ state.dependencies["./coverageInputs"]={readCoverageInputs:async()=>coverage};
+ const {LocalDocumentationGenerator}=runtimeModule("src/services/localDocumentationGenerator.ts",state.dependencies);
+ const local=new LocalDocumentationGenerator();
+ const lp=await local.generateDocumentation(workspace,{outputFormat:"html"});
+ const payload=(html:string)=>JSON.parse(/id="tc-data">(.+?)<\/script>/.exec(html)![1]);
+ const get=()=>payload(state.storage.get(lp.html)!.toString());
+ assert.deepEqual(get(),payload(ai.storage.get(ap.html)!.toString()));
+ assert.equal(get().views[0].summary.line.hit,1);
+ assert.equal(ai.rawCalls.length,0);
+ assert.doesNotMatch(ai.storage.get(ap.markdown)!.toString(),/DA:2/);
+ const writes=state.writes.length;
+ await local.generateDocumentation(workspace,{outputFormat:"html"});
+ assert.equal(state.writes.length,writes);
+ coverage=input(0);
+ await local.generateDocumentation(workspace,{outputFormat:"html"});
+ assert.equal(get().views[0].summary.line.hit,0);assert.equal(get().views[0].summary.line.total,1);
 });

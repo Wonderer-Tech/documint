@@ -71,6 +71,11 @@ export const LANGUAGE_TO_EXTENSIONS: Record<string, string[]> = {
   graphql: ["graphql", "gql"],
 };
 
+export function isCoverageArtifactPath(path:string):boolean {
+  const name=path.replace(/\\/g,"/").split("/").pop()!.toLowerCase();
+  return /^(?:lcov\.info|.*\.lcov|coverage-final\.json|coverage\.json|coverage\.xml|.*cobertura.*\.xml|jacoco\.xml|coverage\.out|cover\.out|.*\.coverprofile)$/.test(name);
+}
+
 export const DEFAULT_EXCLUDE_PATTERNS = [
   "**/node_modules/**",
   "**/dist/**",
