@@ -1,3 +1,4 @@
+import { buildDatabaseEr, databaseErCharts, type DatabaseEr } from "./databaseEr";
 import { buildApiExplorer, type ApiExplorer } from "./apiExplorer";
 import type { IncrementalDocumentation } from "./incrementalDocumentation";
 import { buildImpactIndex, type ImpactIndex } from "./changeImpact";
@@ -24,6 +25,7 @@ export interface FlowReport {
   impact?: ImpactIndex;
   journeyOmitted?: number;
   api?: ApiExplorer;
+  database?: DatabaseEr;
 }
 
 function* projectCharts(project: ProjectAnalysis): Generator<Flow & { group: string }> {
@@ -140,11 +142,16 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
   try {
     const api = await buildApiExplorer(project, files, cancelled, incremental);
     report.api = api;
+    report.database = await buildDatabaseEr(files, cancelled, incremental);
     const analysis = await analyzeLanguageFlows(project, files, cancelled, incremental);
     report.partial = analysis.partial;
     const omitted = Math.max(0, (analysis.project.callGraph?.entries.length ?? 0) - MAX_JOURNEYS);
     if (omitted) report.journeyOmitted = omitted;
-    for (const chart of projectCharts(analysis.project)) {
+    function* charts() {
+      yield* projectCharts(analysis.project);
+      yield* databaseErCharts(report.database!);
+    }
+    for (const chart of charts()) {
       if (cancelled()) break;
       const source = topology(chart);
       let layout = cache.get(source);

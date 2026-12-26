@@ -202,12 +202,12 @@ export const flowScript = String.raw`
         choices.append(button);
         appendEvidence(choices,option.dataSite,option.label);
       }
-    } else if (chart.group === 'Data flow') {
+    } else if (chart.group === 'Data flow' || chart.group === 'Database ER') {
       for (const option of chart.edges.filter(e => e.from === id || e.to === id)) {
         const outgoing = option.from === id;
         const peer = chart.nodes[outgoing ? option.to : option.from];
         const button = document.createElement('button');
-        button.textContent = (outgoing ? 'Flows to: ' : 'From: ') + peer.label;
+        button.textContent = (chart.group === 'Database ER' ? (outgoing ? 'References: ' : 'Referenced by: ') : (outgoing ? 'Flows to: ' : 'From: ')) + peer.label;
         button.title = option.label;
         button.onclick = () => {
           pause(); history.push({id:current,edge:option}); show(outgoing ? option.to : option.from,option);
@@ -251,8 +251,8 @@ export const flowScript = String.raw`
       choices.append(back);
     }
     get('prev').disabled = !history.length;
-    get('next').disabled = chart.group === 'Calls' || chart.group === 'Data flow' ? true : directedWalk() ? edges.length !== 1 : current === nodes.length - 1;
-    get('play').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || nodes.length === 1 || (chart.group === 'Execution' && edges.length > 1) || ((chart.group === 'Feature journey' || chart.group === 'Change impact') && edges.length !== 1);
+    get('next').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || chart.group === 'Database ER' ? true : directedWalk() ? edges.length !== 1 : current === nodes.length - 1;
+    get('play').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || chart.group === 'Database ER' || nodes.length === 1 || (chart.group === 'Execution' && edges.length > 1) || ((chart.group === 'Feature journey' || chart.group === 'Change impact') && edges.length !== 1);
   }
   function step(edge) {
     const edges = outgoing();
@@ -350,6 +350,7 @@ export const flowScript = String.raw`
       chart.group === 'Feature journey' ? 'D2  /  Possible feature reachability · not runtime order' :
       chart.group === 'Data flow' ? 'D2  /  Possible value dependencies · not execution order' :
       chart.group === 'Calls' ? 'D2  /  Static calls · resolved caller to callee, not execution order' :
+      chart.group === 'Database ER' ? 'D2  /  Declared database relationships · referencing → referenced entity' :
       chart.group === 'Structure' ? 'D2  /  Structure · arrows show containment' :
       chart.group === 'Cycles' ? 'D2  /  Circular component · resolved imports, not runtime order' :
       chart.group === 'Symbols' ? 'D2  /  Symbol tour' : 'D2  /  Dependency tour · arrows show imports';
@@ -371,7 +372,7 @@ export const flowScript = String.raw`
       svg('title',{},el,node.label+' · '+node.path+':'+node.line);
       svg('rect',{width:184,height:72,rx:14},el);
       const tag = chart.group === 'Change impact' ? (i === 0 ? 'Changed root' : 'Distance ' + impactResult.distances[i]) : chart.group === 'Execution' ? node.kind : chart.group === 'Architecture' ? 'Module' :
-        chart.group === 'Feature journey' ? (node.callId ? 'Function' : 'Entry') : chart.group === 'Calls' ? 'Function' : chart.group === 'Data flow' ? node.dataKind : chart.group === 'Structure' ? 'Element' : chart.group === 'Symbols' ? 'Symbol' : 'File';
+        chart.group === 'Feature journey' ? (node.callId ? 'Function' : 'Entry') : chart.group === 'Calls' ? 'Function' : chart.group === 'Data flow' ? node.dataKind : chart.group === 'Database ER' ? 'Entity' : chart.group === 'Structure' ? 'Element' : chart.group === 'Symbols' ? 'Symbol' : 'File';
       svg('text',{x:92,y:19,class:'df-tag'},el,tag.toUpperCase()+'  /  '+(i+1));
       const label = node.label.length > 38 ? node.label.slice(0,36)+'…' : node.label;
       const rows = label.length > 19 ? [label.slice(0,19),label.slice(19)] : [label];

@@ -1,3 +1,4 @@
+import type { ErFacts } from "../analyzer/erEvidence";
 import type { ApiOperation } from "./apiExplorer";
 import { createHash } from "node:crypto";
 import type { WorkspaceFile } from "../types";
@@ -7,7 +8,7 @@ import type { LocalDocumentationFile } from "./localDocumentationModel";
 import { renderLocalFileDocumentationFromModel } from "./localFileDocumentation";
 
 // Increment when persisted parser, rendering or layout semantics change.
-export const INCREMENTAL_DOCUMENTATION_VERSION = "incremental-v2";
+export const INCREMENTAL_DOCUMENTATION_VERSION = "incremental-v3";
 export const INCREMENTAL_DOCUMENTATION_CACHE_FILE = ".documint-incremental-cache.json";
 const MAX_BYTES = 32 * 1024 * 1024;
 const MAX_LAYOUTS = 2048;
@@ -18,6 +19,7 @@ interface FileRecord {
   analysis: FileAnalysis;
   flows?: Flow[];
   apiContracts?: ApiOperation[];
+  databaseFacts?: ErFacts;
   section?: { key: string; markdown: string };
 }
 interface Payload {
@@ -129,6 +131,15 @@ export class IncrementalDocumentation {
     const operations = await parse();
     if (record?.key === sourceKey(file)) { record.apiContracts = clone(operations); this.dirty = true; }
     return operations;
+  }
+
+  databaseFacts(file: WorkspaceFile, parse: () => ErFacts): ErFacts {
+    const record = this.files.get(file.path);
+    if (record?.key === sourceKey(file) && record.databaseFacts && Array.isArray(record.databaseFacts.entities) &&
+        Array.isArray(record.databaseFacts.alters) && Array.isArray(record.databaseFacts.limitations)) return clone(record.databaseFacts);
+    const facts = parse();
+    if (record?.key === sourceKey(file)) { record.databaseFacts = clone(facts); this.dirty = true; }
+    return facts;
   }
 
   getLayout(topology: string, nodeCount: number, edgeCount: number): CachedLayout | undefined {

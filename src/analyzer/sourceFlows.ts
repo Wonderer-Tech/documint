@@ -3,6 +3,7 @@ import type * as t from "@babel/types";
 export interface FlowNode {
   label: string;
   callId?: string;
+  entityId?: string;
   dataId?: string;
   dataKind?: string;
   journeyUnresolved?: number;

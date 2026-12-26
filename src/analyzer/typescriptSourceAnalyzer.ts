@@ -79,7 +79,7 @@ export function analyzeJavaScriptLikeFile(file: WorkspaceFile): FileAnalysis {
   };
 }
 
-function parseSource(file: WorkspaceFile): t.File | undefined {
+export function parseSource(file: WorkspaceFile): t.File | undefined {
   const extension = file.path.split(".").pop()?.toLowerCase() ?? "";
   const typed = ["ts", "tsx", "mts", "cts"].includes(extension);
   const plugins: NonNullable<ParserOptions["plugins"]> = [
