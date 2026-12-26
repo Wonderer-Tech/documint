@@ -466,7 +466,7 @@
     "test:browser:flows": "esbuild test/browser/flowFixture.ts --bundle --platform=node --outfile=test-results/flowFixture.cjs && node test-results/flowFixture.cjs && node tools/run-python.mjs test/browser/flowAcceptance.py"
   },
   "devDependencies": {
-    "@babel/parser": "^8.1.5",
+    "@babel/parser": "^8.1.8",
     "@babel/types": "^8.1.5",
     "@d2lang/d2": "0.5.0",
     "@lumis-sh/wasm-bash": "0.26.8",
@@ -480,13 +480,13 @@
     "@lumis-sh/wasm-xml": "0.26.6",
     "@lumis-sh/wasm-yaml": "0.26.5",
     "@repomix/tree-sitter-wasms": "0.1.19",
-    "@types/node": "^26.6.11",
-    "@types/vscode": "^1.146.0",
+    "@types/node": "^26.6.12",
+    "@types/vscode": "^1.150.0",
     "@vscode/vsce": "^4.1.1",
     "axios": "^1.22.0",
     "esbuild": "^0.28.2",
-    "marked": "^18.4.1",
-    "typescript": "^7.0.2",
+    "marked": "^18.4.2",
+    "typescript": "^7.1.2",
     "web-tree-sitter": "0.27.3"
   },
   "overrides": {
