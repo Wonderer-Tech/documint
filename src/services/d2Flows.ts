@@ -1,3 +1,4 @@
+import { buildImpactIndex, type ImpactIndex } from "./changeImpact";
 import { featureJourneyCharts, MAX_JOURNEYS } from "./featureJourneyCharts";
 import { dataFlowCharts } from "./dataFlowCharts";
 import { callGraphCharts } from "./callGraphCharts";
@@ -18,6 +19,7 @@ export interface FlowReport {
   charts: (Flow & { group: string; layout: number })[];
   layouts: Layout[];
   partial: boolean;
+  impact?: ImpactIndex;
   journeyOmitted?: number;
 }
 
@@ -129,7 +131,7 @@ async function compileLayout(engine: D2, source: string, flow: Flow): Promise<La
 }
 
 export async function buildFlowReport(project: ProjectAnalysis, cancelled = () => false, files: WorkspaceFile[] = []): Promise<FlowReport> {
-  const report: FlowReport = { charts: [], layouts: [], partial: false };
+  const report: FlowReport = { charts: [], layouts: [], partial: false, impact: buildImpactIndex(project) };
   const cache = new Map<string, number>();
   let engine: D2 | undefined;
   try {

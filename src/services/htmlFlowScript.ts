@@ -1,8 +1,21 @@
+import { resolveChangeImpact } from "./changeImpact";
 // Runs inside the offline HTML report. No eval, worker or external assets.
 export const flowScript = String.raw`
 (() => {
   const root = document.getElementById('dm-flows');
-  const {charts, layouts} = JSON.parse(document.getElementById('df-data').textContent);
+  const {charts, layouts, impact} = JSON.parse(document.getElementById('df-data').textContent);
+  const resolveImpact = (${resolveChangeImpact.toString()});
+  const impactOptions = new Map(), journeyOptions = new Map();
+  charts.forEach((c,i) => { if (c.journeyId) journeyOptions.set(c.journeyId,i); });
+  for (const kind of ['file','function']) {
+    for (const subject of (kind === 'file' ? impact?.files : impact?.functions) || []) {
+      const title = (kind === 'file' ? 'File · ' : 'Function · ') + subject.label +
+        (kind === 'function' ? ' · ' + subject.path + ':' + subject.line : '');
+      impactOptions.set(JSON.stringify([kind,subject.id]),charts.length);
+      charts.push({group:'Change impact',title,impactRoot:subject.id,impactKind:kind,
+        nodes:[{label:subject.label,path:subject.path,line:subject.line}],edges:[]});
+    }
+  }
   const get = key => root.querySelector('[data-df="' + key + '"]');
   const picker = get('picker'), canvas = get('canvas'), scene = get('scene');
   const search = root.querySelector('input');
@@ -36,7 +49,7 @@ export const flowScript = String.raw`
       }
     });
   }
-  let chart, layout, current, history, nodes, lines, timer, drag, journeyReturn;
+  let chart, layout, current, history, nodes, lines, timer, drag, journeyReturn, impactResult, impactKind, impactPage = 0;
   let scale = 1, x = 0, y = 0;
   function position() {
     scene.setAttribute('transform', 'translate(' + x + ' ' + y + ') scale(' + scale + ')');
@@ -77,7 +90,7 @@ export const flowScript = String.raw`
     lines?.forEach(line => line.classList.remove('travel'));
     get('play').textContent = 'Play';
   }
-  function directedWalk() { return chart.group === 'Execution' || chart.group === 'Feature journey'; }
+  function directedWalk() { return chart.group === 'Execution' || chart.group === 'Feature journey' || chart.group === 'Change impact'; }
   function outgoing() {
     return chart.edges.filter(edge => edge.from === current);
   }
@@ -99,16 +112,19 @@ export const flowScript = String.raw`
     const path = node.path.replace(/\\/g,'/');
     get('detail').textContent = node.label;
     get('path').textContent = path + ':' + node.line +
+      (chart.group === 'Change impact' ? ' · distance ' + impactResult.distances[id] : '') +
       (chart.group === 'Feature journey' && node.journeyUnresolved ? ' · ' + node.journeyUnresolved + ' unresolved site(s)' : '');
     get('source').hidden = path.split('/').includes('..');
     get('source').href = '../' + path.split('/').map(encodeURIComponent).join('/') + '#L' + node.line;
     get('docs').hidden = !headings.has(path);
     get('docs').href = '#' + headings.get(path);
-    const target = chart.group === 'Calls' ? (callFocus.get(node.callId) ?? -1) :
+    const impactFunction = node.callId || chart.functionId;
+    const impactTarget = impactOptions.get(JSON.stringify([impactFunction ? 'function' : 'file',impactFunction || path]));
+    const target = chart.group === 'Change impact' ? (impactTarget === Number(picker.value) ? -1 : impactTarget ?? -1) : chart.group === 'Calls' ? (callFocus.get(node.callId) ?? -1) :
       chart.group === 'Data flow' ? (dataPages.get(node.dataId)?.find(i => charts[i] !== chart) ?? -1) :
       (related.get(path)?.find(i => charts[i] !== chart) ?? -1);
-    get('open').textContent = chart.group === 'Calls' ? 'Explore calls' : chart.group === 'Data flow' ? 'Explore data' : 'Open flow';
-    get('open').hidden = target < 0 || charts[target] === chart || chart.group === 'Execution' || chart.group === 'Feature journey';
+    get('open').textContent = chart.group === 'Change impact' ? 'Inspect impact' : chart.group === 'Calls' ? 'Explore calls' : chart.group === 'Data flow' ? 'Explore data' : 'Open flow';
+    get('open').hidden = target < 0 || charts[target] === chart || chart.group === 'Execution' || chart.group === 'Feature journey' || chart.group === 'Change impact';
     get('open').onclick = () => {
       search.value = ''; populate(target);
       if (chart.group === 'Data flow' && node.dataId) {
@@ -174,6 +190,18 @@ export const flowScript = String.raw`
         choices.append(button);
       }
       if (chart.journeyLimited) choices.append('Bounded preview · explore call graphs to continue.');
+    } else if (chart.group === 'Change impact') {
+      for (const option of edges) {
+        const button = document.createElement('button');
+        button.textContent = 'Propagate: ' + chart.nodes[option.to].label;
+        button.onclick = () => {
+          pause(); step(option);
+          scene.style.setProperty('--df-time','650ms');
+          lines[chart.edges.indexOf(option)].classList.add('travel');
+        };
+        choices.append(button);
+        appendEvidence(choices,option.dataSite,option.label);
+      }
     } else if (chart.group === 'Data flow') {
       for (const option of chart.edges.filter(e => e.from === id || e.to === id)) {
         const outgoing = option.from === id;
@@ -207,6 +235,12 @@ export const flowScript = String.raw`
         choices.append(button);
       }
     }
+    if (chart.group !== 'Change impact' && impactTarget !== undefined) {
+      const button = document.createElement('button');
+      button.textContent = 'Change impact';
+      button.onclick = () => { search.value = ''; populate(impactTarget); };
+      choices.append(button);
+    }
     if (journeyReturn && chart.group !== 'Feature journey') {
       const back = document.createElement('button');
       back.textContent = 'Return to journey';
@@ -218,7 +252,7 @@ export const flowScript = String.raw`
     }
     get('prev').disabled = !history.length;
     get('next').disabled = chart.group === 'Calls' || chart.group === 'Data flow' ? true : directedWalk() ? edges.length !== 1 : current === nodes.length - 1;
-    get('play').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || nodes.length === 1 || (chart.group === 'Execution' && edges.length > 1) || (chart.group === 'Feature journey' && edges.length !== 1);
+    get('play').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || nodes.length === 1 || (chart.group === 'Execution' && edges.length > 1) || ((chart.group === 'Feature journey' || chart.group === 'Change impact') && edges.length !== 1);
   }
   function step(edge) {
     const edges = outgoing();
@@ -254,12 +288,65 @@ export const flowScript = String.raw`
     schedule();
   };
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+  function appendEvidence(container,site,label) {
+    if (!site || site.path.split('/').includes('..')) return;
+    const link = document.createElement('a');
+    link.textContent = (label || 'Source') + ' · ' + site.path + ':' + site.line;
+    link.href = '../' + site.path.split('/').map(encodeURIComponent).join('/') + '#L' + site.line;
+    link.target = '_blank'; link.rel = 'noopener';
+    container.append(link);
+  }
+  function renderImpactList() {
+    if (!impactResult) return;
+    const category = get('impact-category').value;
+    const items = impactResult[category];
+    const pages = Math.max(1,Math.ceil(items.length/20));
+    impactPage = Math.min(impactPage,pages-1);
+    get('impact-page').textContent = (impactPage+1) + ' / ' + pages + ' · ' + items.length + ' results';
+    get('impact-prev').disabled = impactPage === 0;
+    get('impact-next').disabled = impactPage+1 >= pages;
+    const list = get('impact-list');
+    list.replaceChildren();
+    if (!items.length) list.textContent = 'No resolved impacts in this category.';
+    for (const item of items.slice(impactPage*20,(impactPage+1)*20)) {
+      const row = document.createElement('li');
+      const label = document.createElement('strong');
+      label.textContent = item.label + (item.distance === undefined ? '' : ' · distance ' + item.distance);
+      row.append(label);
+      appendEvidence(row,{path:item.path,line:item.line},'Definition');
+      if (item.evidence) appendEvidence(row,item.evidence.site,item.evidence.label);
+      const target = category === 'journeys' ? journeyOptions.get(item.id) :
+        impactOptions.get(JSON.stringify([category === 'files' ? 'file' : 'function', item.id]));
+      if (target !== undefined) {
+        const button = document.createElement('button');
+        button.textContent = category === 'journeys' ? 'Open journey' : 'Inspect impact';
+        button.onclick = () => { search.value = ''; populate(target); };
+        row.append(button);
+      }
+      list.append(row);
+    }
+  }
+  get('impact-category').onchange = () => { impactPage = 0; renderImpactList(); };
+  get('impact-prev').onclick = () => { impactPage--; renderImpactList(); };
+  get('impact-next').onclick = () => { impactPage++; renderImpactList(); };
   function draw() {
     pause();
     chart = charts[Number(picker.value)];
-    layout = layouts[chart.layout];
+    impactResult = chart.impactRoot !== undefined ? resolveImpact(impact,chart.impactKind,chart.impactRoot) : undefined;
+    impactKind = chart.impactKind;
+    get('impact-panel').hidden = !impactResult;
+    if (impactResult) {
+      chart = impactResult.chart;
+      layout = impactResult.layout;
+      const direct = items => items.filter(n => n.distance === 1).length;
+      get('impact-summary').textContent = impactResult.files.length + ' affected files (' + direct(impactResult.files) +
+        ' direct, ' + (impactResult.files.length-direct(impactResult.files)) + ' transitive) · ' + impactResult.callers.length + ' callers (' + direct(impactResult.callers) +
+        ' direct, ' + (impactResult.callers.length-direct(impactResult.callers)) + ' transitive) · ' + impactResult.journeys.length + ' entry candidates' +
+        (impactResult.hidden ? ' · ' + impactResult.hidden + ' outside graph preview' : '');
+      impactPage = 0; get('impact-category').value = impactKind === 'file' ? 'files' : 'callers'; renderImpactList();
+    } else layout = layouts[chart.layout];
     scene.replaceChildren();
-    get('mode').textContent = chart.group === 'Execution' ? 'D2  /  Possible path · static analysis' :
+    get('mode').textContent = chart.group === 'Change impact' ? 'Static impact / shortest-path preview · dependency → dependent' : chart.group === 'Execution' ? 'D2  /  Possible path · static analysis' :
       chart.group === 'Feature journey' ? 'D2  /  Possible feature reachability · not runtime order' :
       chart.group === 'Data flow' ? 'D2  /  Possible value dependencies · not execution order' :
       chart.group === 'Calls' ? 'D2  /  Static calls · resolved caller to callee, not execution order' :
@@ -283,7 +370,7 @@ export const flowScript = String.raw`
         tabindex:0,'aria-label':node.label},scene);
       svg('title',{},el,node.label+' · '+node.path+':'+node.line);
       svg('rect',{width:184,height:72,rx:14},el);
-      const tag = chart.group === 'Execution' ? node.kind : chart.group === 'Architecture' ? 'Module' :
+      const tag = chart.group === 'Change impact' ? (i === 0 ? 'Changed root' : 'Distance ' + impactResult.distances[i]) : chart.group === 'Execution' ? node.kind : chart.group === 'Architecture' ? 'Module' :
         chart.group === 'Feature journey' ? (node.callId ? 'Function' : 'Entry') : chart.group === 'Calls' ? 'Function' : chart.group === 'Data flow' ? node.dataKind : chart.group === 'Structure' ? 'Element' : chart.group === 'Symbols' ? 'Symbol' : 'File';
       svg('text',{x:92,y:19,class:'df-tag'},el,tag.toUpperCase()+'  /  '+(i+1));
       const label = node.label.length > 38 ? node.label.slice(0,36)+'…' : node.label;
@@ -317,7 +404,7 @@ export const flowScript = String.raw`
     });
     picker.disabled = !groups.size;
     root.querySelectorAll('.df-stage,.df-controls,.df-info').forEach(el => el.hidden = !groups.size);
-    if (!groups.size) { pause(); picker.append(new Option('No matching diagrams')); return; }
+    if (!groups.size) { get('impact-panel').hidden = true; pause(); picker.append(new Option('No matching diagrams')); return; }
     if (index >= 0) picker.value = String(index);
     draw();
   }

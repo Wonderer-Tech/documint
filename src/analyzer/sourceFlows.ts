@@ -15,6 +15,7 @@ export interface Flow {
   structure?: boolean;
   functionId?: string;
   journeyLimited?: boolean;
+  journeyId?: string;
   title: string;
   nodes: FlowNode[];
   edges: FlowEdge[];

@@ -2,7 +2,7 @@ import type { FlowReport } from "./d2Flows";
 import { flowScript } from "./htmlFlowScript";
 
 export function flowFragments(report: FlowReport | undefined, nonce: string) {
-  if (!report?.charts.length) return {
+  if (!report || (!report.charts.length && !report.impact?.files.length)) return {
     toc: "", styles: "", script: "",
     markup: report?.partial ? "<p>Flow layout unavailable. Explore the source map below.</p>" : "",
   };
@@ -35,6 +35,13 @@ export function flowFragments(report: FlowReport | undefined, nonce: string) {
         <button data-df="open">Open flow</button>
         <a data-df="docs">File notes</a><a data-df="source" target="_blank" rel="noopener">Source ↗</a>
       </div>
+      <section data-df="impact-panel" class="df-impact" hidden aria-label="Change impact results">
+        <strong data-df="impact-summary" aria-live="polite"></strong>
+        <p>Potential impact via resolved static links, not a prediction of runtime failures. File roots follow imports and cross-file calls; function roots follow resolved JS/TS callers and entry registrations. Dynamic or unresolved links may be missing.</p>
+        <div class="df-row"><select data-df="impact-category" aria-label="Impact results"><option value="files">Affected files</option><option value="callers">Affected callers</option><option value="journeys">Affected entries</option></select>
+        <button data-df="impact-prev">Previous results</button><span data-df="impact-page" aria-live="polite"></span><button data-df="impact-next">Next results</button></div>
+        <ul data-df="impact-list"></ul>
+      </section>
       ${report.journeyOmitted ? "<small>" + report.journeyOmitted + " additional entry candidates omitted from bounded journey previews. Explore the call graphs for details.</small>" : ""}
       ${report.partial ? "<small>Some diagrams were unavailable. See file notes for details.</small>" : ""}
     </section>`,
@@ -62,6 +69,11 @@ const styles = String.raw`
 #dm-flows small {position:absolute;top:9px;left:12px;font-size:11px;color:var(--text-secondary);background:var(--bg-secondary);pointer-events:none}
 #dm-flows > small {position:static;display:block;padding:8px}
 #dm-flows .df-info {border-top:1px solid var(--jelly-border);overflow-wrap:anywhere}
+#dm-flows .df-impact {border-top:1px solid var(--jelly-border);padding:12px 16px;overflow-wrap:anywhere}
+#dm-flows .df-impact p {margin:6px 0 12px;color:var(--text-secondary)}
+#dm-flows .df-impact ul {list-style:none;margin:8px 0 0;padding:0}
+#dm-flows .df-impact li {display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--jelly-border)}
+#dm-flows .df-impact li strong {flex:1 1 160px;min-width:0}
 #dm-flows .df-info>div {flex:1 1 230px;min-width:0}
 #dm-flows [data-df=path] {color:var(--text-secondary);font:12px/1.6 monospace}
 #dm-flows [role=button] {cursor:pointer;outline:none}

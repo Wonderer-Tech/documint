@@ -69,7 +69,7 @@ export function* featureJourneyCharts(graph: CallGraph): Generator<Flow & { grou
       title: entry.label + (names.length ? " → " + names.join(", ") : "") +
         " · " + normalizeProjectPath(entry.path) + ":" + entry.line +
         (limited ? " · bounded preview" : ""),
-      nodes, edges, journeyLimited: limited,
+      nodes, edges, journeyLimited: limited, journeyId: entry.id,
     };
   }
 }

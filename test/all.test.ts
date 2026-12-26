@@ -113,3 +113,4 @@ import "./jsCallGraph.test";
 import "./jsDataFlow.test";
 
 import "./featureJourney.test";
+import "./changeImpact.test";
