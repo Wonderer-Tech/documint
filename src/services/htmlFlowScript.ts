@@ -111,12 +111,12 @@ export const flowScript = String.raw`
     }
     const path = node.path.replace(/\\/g,'/');
     get('detail').textContent = node.label;
-    get('path').textContent = path + ':' + node.line +
+    get('path').textContent = (chart.group === 'Architecture comparison' ? path : path + ':' + node.line) +
       (chart.group === 'Change impact' ? ' · distance ' + impactResult.distances[id] : '') +
       (chart.group === 'Feature journey' && node.journeyUnresolved ? ' · ' + node.journeyUnresolved + ' unresolved site(s)' : '');
-    get('source').hidden = path.split('/').includes('..');
+    get('source').hidden = chart.group === 'Architecture comparison' || path.split('/').includes('..');
     get('source').href = '../' + path.split('/').map(encodeURIComponent).join('/') + '#L' + node.line;
-    get('docs').hidden = !headings.has(path);
+    get('docs').hidden = chart.group === 'Architecture comparison' || !headings.has(path);
     get('docs').href = '#' + headings.get(path);
     const impactFunction = node.callId || chart.functionId;
     const impactTarget = impactOptions.get(JSON.stringify([impactFunction ? 'function' : 'file',impactFunction || path]));
@@ -124,7 +124,7 @@ export const flowScript = String.raw`
       chart.group === 'Data flow' ? (dataPages.get(node.dataId)?.find(i => charts[i] !== chart) ?? -1) :
       (related.get(path)?.find(i => charts[i] !== chart) ?? -1);
     get('open').textContent = chart.group === 'Change impact' ? 'Inspect impact' : chart.group === 'Calls' ? 'Explore calls' : chart.group === 'Data flow' ? 'Explore data' : 'Open flow';
-    get('open').hidden = target < 0 || charts[target] === chart || chart.group === 'Execution' || chart.group === 'Feature journey' || chart.group === 'Change impact';
+    get('open').hidden = chart.group === 'Architecture comparison' || target < 0 || charts[target] === chart || chart.group === 'Execution' || chart.group === 'Feature journey' || chart.group === 'Change impact';
     get('open').onclick = () => {
       search.value = ''; populate(target);
       if (chart.group === 'Data flow' && node.dataId) {
@@ -202,12 +202,12 @@ export const flowScript = String.raw`
         choices.append(button);
         appendEvidence(choices,option.dataSite,option.label);
       }
-    } else if (chart.group === 'Data flow' || chart.group === 'Database ER' || (chart.group === 'Security' || chart.group === 'Coverage')) {
+    } else if (chart.group === 'Data flow' || chart.group === 'Database ER' || (chart.group === 'Security' || chart.group === 'Coverage' || chart.group === 'Architecture comparison')) {
       for (const option of chart.edges.filter(e => e.from === id || e.to === id)) {
         const outgoing = option.from === id;
         const peer = chart.nodes[outgoing ? option.to : option.from];
         const button = document.createElement('button');
-        button.textContent = (chart.group === 'Database ER' ? (outgoing ? 'References: ' : 'Referenced by: ') : chart.group === 'Coverage' ? (outgoing ? 'Routine: ' : 'File: ') : (outgoing ? 'Flows to: ' : 'From: ')) + peer.label;
+        button.textContent = (chart.group === 'Database ER' ? (outgoing ? 'References: ' : 'Referenced by: ') : chart.group === 'Architecture comparison' ? (outgoing ? 'Imports: ' : 'Imported by: ') : chart.group === 'Coverage' ? (outgoing ? 'Routine: ' : 'File: ') : (outgoing ? 'Flows to: ' : 'From: ')) + peer.label;
         button.title = option.label;
         button.onclick = () => {
           pause(); history.push({id:current,edge:option}); show(outgoing ? option.to : option.from,option);
@@ -251,8 +251,8 @@ export const flowScript = String.raw`
       choices.append(back);
     }
     get('prev').disabled = !history.length;
-    get('next').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || chart.group === 'Database ER' || (chart.group === 'Security' || chart.group === 'Coverage') ? true : directedWalk() ? edges.length !== 1 : current === nodes.length - 1;
-    get('play').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || chart.group === 'Database ER' || (chart.group === 'Security' || chart.group === 'Coverage') || nodes.length === 1 || (chart.group === 'Execution' && edges.length > 1) || ((chart.group === 'Feature journey' || chart.group === 'Change impact') && edges.length !== 1);
+    get('next').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || chart.group === 'Database ER' || (chart.group === 'Security' || chart.group === 'Coverage' || chart.group === 'Architecture comparison') ? true : directedWalk() ? edges.length !== 1 : current === nodes.length - 1;
+    get('play').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || chart.group === 'Database ER' || (chart.group === 'Security' || chart.group === 'Coverage' || chart.group === 'Architecture comparison') || nodes.length === 1 || (chart.group === 'Execution' && edges.length > 1) || ((chart.group === 'Feature journey' || chart.group === 'Change impact') && edges.length !== 1);
   }
   function step(edge) {
     const edges = outgoing();
@@ -349,6 +349,7 @@ export const flowScript = String.raw`
     get('mode').textContent = chart.group === 'Change impact' ? 'Static impact / shortest-path preview · dependency → dependent' : chart.group === 'Execution' ? 'D2  /  Possible path · static analysis' :
       chart.group === 'Feature journey' ? 'D2  /  Possible feature reachability · not runtime order' :
       chart.group === 'Data flow' ? 'D2  /  Possible value dependencies · not execution order' :
+      chart.group === 'Architecture comparison' ? 'D2  /  '+(chart.comparisonSide === 'before' ? 'Baseline' : 'Target')+' snapshot · resolved module imports, not runtime order' :
       chart.group === 'Coverage' ? 'D2  /  Measured test sites · not execution order' :
       chart.group === 'Security' ? 'D2  /  Possible source-to-sink dependency · not runtime execution' :
       chart.group === 'Calls' ? 'D2  /  Static calls · resolved caller to callee, not execution order' :

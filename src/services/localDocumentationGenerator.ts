@@ -1,4 +1,5 @@
 import { loadIncrementalDocumentation, saveIncrementalDocumentation, writeAtomicCache } from "./incrementalDocumentationStorage";
+import {resolveArchitectureSelection,readArchitectureInputs,architectureFingerprint} from "./architectureInputs";
 import {readCoverageInputs} from "./coverageInputs";
 import {coverageFingerprint} from "./coverageReport";
 import { readGitHistory, gitHistoryFingerprint } from "./gitHistory";
@@ -88,10 +89,12 @@ export class LocalDocumentationGenerator {
     this.throwIfCancelled("parse");
     const coverage = await readCoverageInputs(workspaceFolder,files,{reportPaths:getDocuMintConfiguration(workspaceFolder.uri).get<string[]>("coverageReportPaths"),sourceRoots:getDocuMintConfiguration(workspaceFolder.uri).get<string[]>("coverageSourceRoots")},this.cancellationToken);
     this.throwIfCancelled("parse");
+    const selection = await resolveArchitectureSelection(workspaceFolder,{base:getDocuMintConfiguration(workspaceFolder.uri).get<string>("architectureBaseRef"),head:getDocuMintConfiguration(workspaceFolder.uri).get<string>("architectureTargetRef"),targetPaths:options.targetPaths,targetLanguages:getDocuMintConfiguration(workspaceFolder.uri).get<string[]>("targetLanguages"),excludePatterns:getDocuMintConfiguration(workspaceFolder.uri).get<string[]>("excludePatterns"),coverageReportPaths:getDocuMintConfiguration(workspaceFolder.uri).get<string[]>("coverageReportPaths")},this.cancellationToken);
+    this.throwIfCancelled("parse");
     const cacheKey = buildLocalDocumentationCacheKey(
       workspaceFolder.name,
       files,
-      { ...projectInputs, mindMap, gitHistory: gitHistoryFingerprint(history), coverage:coverageFingerprint(coverage) },
+      { ...projectInputs, mindMap, gitHistory: gitHistoryFingerprint(history), coverage:coverageFingerprint(coverage), architecture:architectureFingerprint(selection) },
     );
 
     this.report({
@@ -143,8 +146,10 @@ export class LocalDocumentationGenerator {
       message: "Building local project, API, and dependency documentation...",
     });
 
+    const architecture = outputFormat === "markdown" ? undefined : await readArchitectureInputs(workspaceFolder,selection,this.cancellationToken);
+    this.throwIfCancelled("format");
     const flows = outputFormat === "markdown" ? undefined :
-      await buildFlowReport(project, () => !!this.cancellationToken?.isCancellationRequested, files, incremental, coverage);
+      await buildFlowReport(project, () => !!this.cancellationToken?.isCancellationRequested, files, incremental, coverage, architecture);
     if (flows && history) flows.history = history;
     this.throwIfCancelled("format");
     const document = buildLocalDocumentationDocument(

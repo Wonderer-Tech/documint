@@ -1,5 +1,6 @@
 import { loadIncrementalDocumentation, saveIncrementalDocumentation, writeAtomicCache } from "./incrementalDocumentationStorage";
 import type { IncrementalDocumentation } from "./incrementalDocumentation";
+import {resolveArchitectureSelection,readArchitectureInputs} from "./architectureInputs";
 import {readCoverageInputs} from "./coverageInputs";
 import { readGitHistory } from "./gitHistory";
 import { buildFlowReport, type FlowReport } from "./d2Flows";
@@ -332,7 +333,10 @@ export class DocGeneratorService {
         const htmlFile = vscode.Uri.joinPath(docsFolder, "documentation.html");
         try {
           const coverage = await readCoverageInputs(workspaceFolder,files,{reportPaths:getDocuMintConfiguration(workspaceFolder.uri).get<string[]>("coverageReportPaths"),sourceRoots:getDocuMintConfiguration(workspaceFolder.uri).get<string[]>("coverageSourceRoots")},this.cancellationToken);
-          const flows = await buildFlowReport(projectAnalysis, () => !!this.cancellationToken?.isCancellationRequested, files, incremental, coverage);
+          const selection = await resolveArchitectureSelection(workspaceFolder,{base:getDocuMintConfiguration(workspaceFolder.uri).get<string>("architectureBaseRef"),head:getDocuMintConfiguration(workspaceFolder.uri).get<string>("architectureTargetRef"),targetPaths:options.targetPaths,targetLanguages:getDocuMintConfiguration(workspaceFolder.uri).get<string[]>("targetLanguages"),excludePatterns:getDocuMintConfiguration(workspaceFolder.uri).get<string[]>("excludePatterns"),coverageReportPaths:getDocuMintConfiguration(workspaceFolder.uri).get<string[]>("coverageReportPaths")},this.cancellationToken);
+          const architecture = await readArchitectureInputs(workspaceFolder,selection,this.cancellationToken);
+          this.throwIfCancelled("write");
+          const flows = await buildFlowReport(projectAnalysis, () => !!this.cancellationToken?.isCancellationRequested, files, incremental, coverage, architecture);
           const history = await readGitHistory(workspaceFolder, options.targetPaths?.length ? files.map(f => f.path) : undefined, this.cancellationToken);
           if (history) flows.history = history;
           this.throwIfCancelled("write");

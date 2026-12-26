@@ -18,6 +18,8 @@ export interface Flow {
   securityPage?:number;
   coveragePath?:string;
   coveragePage?:number;
+  comparisonSide?:"before"|"after";
+  comparisonPage?:number;
   cycleId?: string;
   cyclePage?: number;
   functionId?: string;

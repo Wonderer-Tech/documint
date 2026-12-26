@@ -98,8 +98,8 @@ export function selectGitHistory(commits:GitCommit[],prefix:string,paths?:readon
   return {commits:result,omittedChanges};
 }
 
-type Cancellation={isCancellationRequested:boolean;onCancellationRequested?:(callback:()=>void)=>{dispose():void}};
-function command(cwd:string,args:string[],cancel?:Cancellation):Promise<string>{
+export type GitReadCancellation={isCancellationRequested:boolean;onCancellationRequested?:(callback:()=>void)=>{dispose():void}};
+export function readLocalGit(cwd:string,args:string[],cancel?:GitReadCancellation):Promise<string>{
   return new Promise((resolve,reject)=>{
     if(cancel?.isCancellationRequested){reject(Error("Cancelled"));return;}
     // Ignore inherited Git overrides. No shell, pager, external diff, hooks,
@@ -116,13 +116,13 @@ function command(cwd:string,args:string[],cancel?:Cancellation):Promise<string>{
   });
 }
 
-export async function readGitHistory(workspace:{uri:{scheme:string;fsPath:string}},paths?:readonly string[],cancel?:Cancellation):Promise<GitHistory|undefined>{
+export async function readGitHistory(workspace:{uri:{scheme:string;fsPath:string}},paths?:readonly string[],cancel?:GitReadCancellation):Promise<GitHistory|undefined>{
   if(workspace.uri.scheme!=="file"||cancel?.isCancellationRequested)return;
   const cwd=workspace.uri.fsPath;
   let prefix:string,shallow=false;
   try{
     // show-prefix is repo-relative even when the opened workspace is a subfolder.
-    const info=await command(cwd,["rev-parse","--is-inside-work-tree","--show-prefix","--is-shallow-repository"],cancel);
+    const info=await readLocalGit(cwd,["rev-parse","--is-inside-work-tree","--show-prefix","--is-shallow-repository"],cancel);
     const lines=info.replace(/\r?\n$/,"").split("\n");
     if(lines[0]!=="true"||lines.length!==3||!["true","false"].includes(lines[2]))return;
     prefix=lines[1];shallow=lines[2]==="true";
@@ -130,11 +130,11 @@ export async function readGitHistory(workspace:{uri:{scheme:string;fsPath:string
   }catch{return;}
   const base={shallow,scoped:!!prefix||!!paths,truncated:false,omittedChanges:0,inspected:0,commits:[]};
   let head:string;
-  try{head=(await command(cwd,["rev-parse","--verify","HEAD"],cancel)).trim();}
+  try{head=(await readLocalGit(cwd,["rev-parse","--verify","HEAD"],cancel)).trim();}
   catch{return cancel?.isCancellationRequested?undefined:{...base,state:"empty",reason:"No readable HEAD commit."};}
   if(!oid.test(head))return {...base,state:"unavailable",reason:"Invalid HEAD object."};
   try{
-    const output=await command(cwd,["log","--topo-order","--max-count="+(HISTORY_LIMIT+1),
+    const output=await readLocalGit(cwd,["log","--topo-order","--max-count="+(HISTORY_LIMIT+1),
       "--format=%x00"+MARKER+"%x00%H%x00%P%x00%aI%x00%an%x00%s%x00",
       "--raw","--numstat","-z","--no-abbrev","--no-color","--no-decorate","--no-notes","--no-show-signature",
       "--root","--no-relative","--no-ext-diff","--no-textconv","--no-diff-merges","--no-use-mailmap","--find-renames=50%","-l1000",

@@ -1,3 +1,5 @@
+import {buildArchitectureReport,architectureComparisonCharts,type ArchitectureReport} from "./architectureReport";
+import type {ArchitectureInputs} from "./architectureInputs";
 import {buildCoverageReport,coverageCharts,type CoverageInputs,type CoverageReport} from "./coverageReport";
 import { buildSecurityReport, securityCharts, type SecurityReport } from "./securityReport";
 import { buildDeadCodeReport, type DeadCodeReport } from "./deadCodeReport";
@@ -36,6 +38,7 @@ export interface FlowReport {
   cycles?: CycleReport;
   security?:SecurityReport;
   coverage?:CoverageReport;
+  architectureComparison?:ArchitectureReport;
 }
 
 function* projectCharts(project: ProjectAnalysis): Generator<Flow & { group: string }> {
@@ -121,7 +124,7 @@ async function compileLayout(engine: D2, source: string, flow: Flow): Promise<La
   return { positions, routes };
 }
 
-export async function buildFlowReport(project: ProjectAnalysis, cancelled = () => false, files: WorkspaceFile[] = [], incremental?: IncrementalDocumentation, coverage?:CoverageInputs): Promise<FlowReport> {
+export async function buildFlowReport(project: ProjectAnalysis, cancelled = () => false, files: WorkspaceFile[] = [], incremental?: IncrementalDocumentation, coverage?:CoverageInputs,architecture?:ArchitectureInputs): Promise<FlowReport> {
   const report: FlowReport = { charts: [], layouts: [], partial: false, impact: buildImpactIndex(project) };
   const cache = new Map<string, number>();
   let engine: D2 | undefined;
@@ -136,12 +139,14 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
     report.cycles = buildCircularDependencyReport(project);
     report.security=buildSecurityReport(analysis.project);
     report.coverage=await buildCoverageReport(analysis.project,files,coverage,cancelled);
+    report.architectureComparison=buildArchitectureReport(architecture,cancelled);
     const omitted = Math.max(0, (analysis.project.callGraph?.entries.length ?? 0) - MAX_JOURNEYS);
     if (omitted) report.journeyOmitted = omitted;
     function* charts() {
       yield* circularDependencyCharts(report.cycles!);
       yield* securityCharts(report.security!);
       yield* coverageCharts(report.coverage!);
+      yield* architectureComparisonCharts(report.architectureComparison);
       yield* projectCharts(analysis.project);
       yield* databaseErCharts(report.database!);
     }

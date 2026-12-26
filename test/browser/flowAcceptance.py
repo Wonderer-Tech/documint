@@ -18,6 +18,18 @@ with sync_playwright() as playwright:
     def control(name):
         return panel.locator(f'[data-df="{name}"]')
 
+    architecture = page.locator("#dm-architecture-compare")
+    expect(architecture.locator('[data-ac="revisions"]')).to_contain_text("a" * 40)
+    architecture.locator('[data-ac="kind"]').select_option("file")
+    architecture.locator('[data-ac="state"]').select_option("added")
+    expect(architecture.locator('[data-ac="list"]')).to_contain_text("src/db/save.ts")
+    expect(architecture.locator('[data-ac="detail"]')).to_contain_text("Not present in this analyzed snapshot")
+    architecture.locator('[data-ac="graphs"]').get_by_role("button", name="Open D2 graph").last.click()
+    expect(control("mode")).to_contain_text("Target snapshot")
+    expect(control("play")).to_be_disabled()
+    expect(control("next")).to_be_disabled()
+    expect(control("source")).not_to_be_visible()
+
     coverage = page.locator("#dm-coverage")
     expect(coverage.locator('[data-tc="summary"]')).to_contain_text("50.0%")
     coverage.locator('[data-tc="search"]').fill("src/form.ts")

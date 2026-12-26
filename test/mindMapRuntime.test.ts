@@ -1,3 +1,4 @@
+import {architectureFingerprint,type ArchitectureInputs} from "../src/services/architectureInputs";
 import {coverageFingerprint,type CoverageInputs} from "../src/services/coverageReport";
 import { buildFlowReport } from "../src/services/d2Flows";
 import test from "node:test";
@@ -119,6 +120,7 @@ function boundary() {
     "../types": { DocumentationError },
     "../outputDirectory": { DOCUMINT_OUTPUT_DIRECTORY: "documint" },
     "./d2Flows": { buildFlowReport },
+    "./architectureInputs": {resolveArchitectureSelection:async()=>undefined,readArchitectureInputs:async()=>undefined,architectureFingerprint},
     "./coverageInputs": {readCoverageInputs:async()=>({reports:[]})},
     "./coverageReport": {coverageFingerprint},
     "./gitHistory": { readGitHistory: async () => undefined, gitHistoryFingerprint: () => undefined },
@@ -151,8 +153,9 @@ function boundary() {
   return { storage, writes, settings, token, dependencies };
 }
 
-function aiRuntime(history?: import("../src/services/gitHistory").GitHistory,coverage?:CoverageInputs) {
+function aiRuntime(history?: import("../src/services/gitHistory").GitHistory,coverage?:CoverageInputs,architecture?:ArchitectureInputs) {
   const state = boundary();
+  if(architecture)state.dependencies["./architectureInputs"]={resolveArchitectureSelection:async()=>architecture.selection,readArchitectureInputs:async()=>architecture};
   if(coverage)state.dependencies["./coverageInputs"]={readCoverageInputs:async()=>coverage};
   if (history) state.dependencies["./gitHistory"] = { readGitHistory: async () => history };
   const rawCalls: Array<Record<string, any>> = [];
@@ -603,4 +606,22 @@ test("Coverage report changes refresh Local HTML without new AI calls and both m
  coverage=input(0);
  await local.generateDocumentation(workspace,{outputFormat:"html"});
  assert.equal(get().views[0].summary.line.hit,0);assert.equal(get().views[0].summary.line.total,1);
+});
+
+test("Architecture Comparison uses the same pinned snapshot evidence in both modes and changed refs invalidate Local HTML with zero AI calls",async()=>{
+ const snap=(id:string,content:string)=>({id,files:[{path:"src/main.ts",language:"typescript",content}],blobs:{"src/main.ts":id}});
+ const make=(base:string,head:string):ArchitectureInputs=>({selection:{state:"available",base,head,prefix:"",scope:[],extensions:["ts"],excludes:[],coveragePaths:[]},before:snap(base,"export function previous(){return 1;}"),after:snap(head,"export function newer(){return 2;}"),renames:[],omitted:[]});
+ let input=make("a".repeat(40),"b".repeat(40));
+ const ai=aiRuntime(undefined,undefined,input),ap=await ai.run();
+ const state=boundary();
+ state.dependencies["./architectureInputs"]={resolveArchitectureSelection:async()=>input.selection,readArchitectureInputs:async()=>input,architectureFingerprint};
+ const {LocalDocumentationGenerator}=runtimeModule("src/services/localDocumentationGenerator.ts",state.dependencies);
+ const local=new LocalDocumentationGenerator(),lp=await local.generateDocumentation(workspace,{outputFormat:"html"});
+ const payload=(html:string)=>JSON.parse(/id="ac-data">(.+?)<\/script>/.exec(html)![1]);
+ const get=()=>payload(state.storage.get(lp.html)!.toString());
+ assert.deepEqual(get(),payload(ai.storage.get(ap.html)!.toString()));
+ assert.equal(get().head,input.selection.head);assert.equal(ai.rawCalls.length,0);
+ assert.doesNotMatch(ai.storage.get(ap.markdown)!.toString(),/previous\(\)/);
+ const writes=state.writes.length;await local.generateDocumentation(workspace,{outputFormat:"html"});assert.equal(state.writes.length,writes);
+ input=make("c".repeat(40),"b".repeat(40));await local.generateDocumentation(workspace,{outputFormat:"html"});assert.equal(get().base,input.selection.base);
 });

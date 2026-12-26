@@ -277,6 +277,14 @@
           ],
           "description": "Additional source-scan exclusions used by both AI and Local modes."
         },
+        "documint.architectureBaseRef": {
+          "type": "string", "default": "",
+          "description": "Architecture Comparison baseline: local Git commit, branch or tag. Empty uses the target's first parent."
+        },
+        "documint.architectureTargetRef": {
+          "type": "string", "default": "HEAD",
+          "description": "Architecture Comparison target: local Git commit, branch or tag. Working-tree changes are not compared."
+        },
         "documint.coverageReportPaths": {
           "type": "array", "items": {"type": "string"}, "default": [],
           "description": "Workspace-relative coverage report files. Empty discovers standard LCOV, Istanbul, coverage.py, Cobertura, JaCoCo and Go reports."

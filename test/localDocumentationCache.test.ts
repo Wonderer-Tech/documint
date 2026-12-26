@@ -69,7 +69,7 @@ test("Local cache manifest preserves verified output hashes", () => {
 
   assert.deepEqual(parsed, manifest);
   assert.equal(LOCAL_DOCUMENTATION_CACHE_FILE, ".documint-local-cache.json");
-  assert.equal(LOCAL_DOCUMENTATION_CACHE_VERSION, "local-documentation-cache-v50");
+  assert.equal(LOCAL_DOCUMENTATION_CACHE_VERSION, "local-documentation-cache-v51");
 });
 
 test("Local cache parser rejects stale or malformed manifests", () => {
@@ -147,6 +147,6 @@ test("Local generator reads optional root build files before cache lookup", () =
   const inputs = readFileSync("src/services/projectInputs.ts", "utf8");
   assert.match(inputs, /\["Makefile", "makefile"\]/);
   assert.match(inputs, /\["Dockerfile", "dockerfile"\]/);
-  assert.match(source, /\{ \.\.\.projectInputs, mindMap, gitHistory: gitHistoryFingerprint\(history\), coverage:coverageFingerprint\(coverage\) \}/);
+  assert.match(source, /\{ \.\.\.projectInputs, mindMap, gitHistory: gitHistoryFingerprint\(history\), coverage:coverageFingerprint\(coverage\), architecture:architectureFingerprint\(selection\) \}/);
   assert.ok(source.indexOf("await readProjectInputs(workspaceFolder)") < source.indexOf("const cacheKey ="));
 });
