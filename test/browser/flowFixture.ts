@@ -18,6 +18,8 @@ export function retry() {
   { path: "src/caller.ts", language: "typescript", content: 'import { work } from "./callee";\nexport function run(input: number) { const value = work(input); return value; }' },
   { path: "src/callee.ts", language: "typescript", content: "export function work(raw: number) { return raw; }" },
   { path: "schema/er-test.sql", language: "sql", content: "CREATE TABLE er_users(id INT PRIMARY KEY);\nCREATE TABLE er_posts(id INT PRIMARY KEY, user_id INT NOT NULL REFERENCES er_users(id));" },
+  { path: "src/cycle-a.ts", language: "typescript", content: 'import "./cycle-b";' },
+  { path: "src/cycle-b.ts", language: "typescript", content: 'import "./cycle-a";' },
   { path: "src/dead.ts", language: "typescript", content: "export {};\nfunction unusedHelper() {}\nexport function check(){ return 1; save(); }" },
   { path: "src/api.ts", language: "typescript", content: 'import express from "express"; import {run} from "./caller"; const app = express(); app.post("/login", run); app.get("/other", run, () => run(1));' }];
   const project = new SourceAnalyzer().analyzeProject(files);

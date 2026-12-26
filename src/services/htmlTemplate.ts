@@ -1,3 +1,4 @@
+import { circularDependencyFragments } from "./htmlCircularDependencies";
 import { deadCodeFragments } from "./htmlDeadCode";
 import { complexityFragments } from "./htmlComplexity";
 import { gitHistoryFragments } from "./htmlGitHistory";
@@ -67,6 +68,7 @@ export function generateHtmlTemplate(options: HtmlTemplateOptions): string {
     scriptNonce,
   );
   const flows = flowFragments(options.flows, scriptNonce);
+  const cycles = circularDependencyFragments(options.flows, scriptNonce);
   const deadCode = deadCodeFragments(options.flows, scriptNonce);
   const complexity = complexityFragments(options.flows, scriptNonce);
   const history = gitHistoryFragments(options.flows?.history, scriptNonce);
@@ -132,6 +134,7 @@ ${HTML_BASE_STYLES}
     ${history.styles}
     ${complexity.styles}
     ${deadCode.styles}
+    ${cycles.styles}
     ${mindMap.styles}
   </style>
 </head>
@@ -175,7 +178,7 @@ ${HTML_BASE_STYLES}
         <input class="sidebar-filter" id="sidebarFilter" type="search" placeholder="Filter sections..." autocomplete="off" spellcheck="false">
       </div>
       <div class="sidebar-label legacy-hidden">Contents</div>
-      <nav class="toc-nav" id="tocNav">${apiExplorer.toc}${er.toc}${history.toc}${complexity.toc}${deadCode.toc}${flows.toc}${localCodeMapToc}${mindMap.tocHtml}${options.tocHtml}</nav>
+      <nav class="toc-nav" id="tocNav">${apiExplorer.toc}${er.toc}${history.toc}${complexity.toc}${deadCode.toc}${cycles.toc}${flows.toc}${localCodeMapToc}${mindMap.tocHtml}${options.tocHtml}</nav>
     </div>
   </aside>
 
@@ -188,6 +191,7 @@ ${HTML_BASE_STYLES}
     ${history.markup}
     ${complexity.markup}
     ${deadCode.markup}
+    ${cycles.markup}
     ${flows.markup}
     <div class="stats-banner">${statsHtml}</div>
     ${localCodeMap.markup}
@@ -223,6 +227,7 @@ ${buildHtmlBaseScript({ highlightThemeDark, highlightThemeLight })}
   ${history.script}
   ${complexity.script}
   ${deadCode.script}
+  ${cycles.script}
   <footer class="doc-footer">
     <div class="doc-footer-inner">
       ${footerLogoHtml}

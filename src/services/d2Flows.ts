@@ -7,7 +7,7 @@ import { buildImpactIndex, type ImpactIndex } from "./changeImpact";
 import { featureJourneyCharts, MAX_JOURNEYS } from "./featureJourneyCharts";
 import { dataFlowCharts } from "./dataFlowCharts";
 import { callGraphCharts } from "./callGraphCharts";
-import { circularComponents } from "../analyzer/circularDependencies";
+import { buildCircularDependencyReport, circularDependencyCharts, type CycleReport } from "./circularDependencyReport";
 import { analyzeLanguageFlows } from "../analyzer/languageFlows";
 import type { WorkspaceFile } from "../types";
 import { createRequire } from "node:module";
@@ -31,6 +31,7 @@ export interface FlowReport {
   history?: import("./gitHistory").GitHistory;
   complexity?: ComplexityReport;
   deadCode?: DeadCodeReport;
+  cycles?: CycleReport;
 }
 
 function* projectCharts(project: ProjectAnalysis): Generator<Flow & { group: string }> {
@@ -46,30 +47,6 @@ function* projectCharts(project: ProjectAnalysis): Generator<Flow & { group: str
   const fileNode = (path: string, label: string, line = 1): FlowNode => ({
     label, path, line, kind: "action",
   });
-  // SCC membership proves cyclic reachability, not runtime execution.
-  const components = circularComponents([...paths], [...imports].flatMap(([from, targets]) =>
-    [...targets].map(to => ({ from, to }))));
-  for (const [index, members] of components.entries()) {
-    const membership = new Set(members);
-    const links = members.flatMap(from => [...(imports.get(from) ?? [])]
-      .filter(to => membership.has(to)).sort().map(to => ({ from, to })));
-    // Bound each layout, while retaining every internal edge of large SCCs.
-    const pages = members.length <= 24 && links.length <= 48
-      ? [links] : Array.from({ length: Math.ceil(links.length / 20) },
-          (_, page) => links.slice(page * 20, page * 20 + 20));
-    for (const [page, edges] of pages.entries()) {
-      const visible = pages.length === 1 ? members :
-        [...new Set(edges.flatMap(edge => [edge.from, edge.to]))].sort();
-      const ids = new Map(visible.map((path, id) => [path, id]));
-      yield {
-        group: "Cycles",
-        title: "Circular component " + (index + 1) + " · " + members.length + " files" +
-          (pages.length > 1 ? " · edge page " + (page + 1) + "/" + pages.length : ""),
-        nodes: visible.map(path => ({ ...fileNode(path, path), kind: "error" })),
-        edges: edges.map(edge => ({ from: ids.get(edge.from)!, to: ids.get(edge.to)!, label: "imports" })),
-      };
-    }
-  }
   // Use only resolved edges. A dependency walk is not runtime order.
   const modules = new Map<string, string>();
   for (const path of ordered) {
@@ -152,9 +129,11 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
     report.partial = analysis.partial;
     report.complexity = buildComplexityReport(analysis.project);
     report.deadCode = buildDeadCodeReport(analysis.project);
+    report.cycles = buildCircularDependencyReport(project);
     const omitted = Math.max(0, (analysis.project.callGraph?.entries.length ?? 0) - MAX_JOURNEYS);
     if (omitted) report.journeyOmitted = omitted;
     function* charts() {
+      yield* circularDependencyCharts(report.cycles!);
       yield* projectCharts(analysis.project);
       yield* databaseErCharts(report.database!);
     }

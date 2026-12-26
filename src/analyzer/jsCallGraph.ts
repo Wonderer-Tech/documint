@@ -1,3 +1,4 @@
+import { collectDependencyFacts, dependencySite, literalModule, type DependencyFacts } from "./dependencyFacts";
 import { babelSite, babelUnreachable, deadFacts, moduleUses, type DeadFacts, type DeadSite } from "./deadCode";
 import { HTTP_METHODS, safeApiPattern, safeApiName, type ApiRouteRegistration, type ResolvedApiRoute, type ApiRouteFacts, type ApiRouter, type ApiRouterRef, type ApiHandlerEvidence, type ApiRequestLocation, type ApiResponseEvidence } from "./apiEvidence";
 import { DataCollector, type DataFacts } from "./jsDataFlow";
@@ -93,7 +94,7 @@ function children(node: t.Node): t.Node[] {
 
 // Two passes over one existing Babel tree: collect lexical bindings first,
 // then resolve calls. Calls through unknown/mutable values never use name matching.
-export function collectCallFacts(program: t.Program, path: string): CallFacts & { deadCode: DeadFacts } {
+export function collectCallFacts(program: t.Program, path: string): CallFacts & { deadCode: DeadFacts; dependencyFacts: DependencyFacts } {
   const root = scopeOf(undefined, true);
   const data = new DataCollector<Scope>(path, (scope, name) => lookup(scope, name)?.data);
   const functions: CallFunction[] = [];
@@ -606,7 +607,16 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
   }
   const deadCode = {...deadFacts("Babel AST + lexical bindings",[...babelUnreachable(program),...unused]),...moduleUses(program),
     ...(unsafe?{reason:"Dynamic scope (eval/with): unused local function checks suppressed."}:{})};
-  return { functions, exports, stars, entries, api, deadCode, data: data.finish(unsafe, stars), calls: pending.map(({ caller, node, scope }) =>
+  const dependencyFacts=collectDependencyFacts(program,path);
+  const globalRequireWritten=writes.some(w=>w.name==="require"&&!lookup(w.scope,w.name));
+  for(const {node,scope} of pending){
+    if(node.callee.type!=="Identifier"||node.callee.name!=="require")continue;
+    if(lookup(scope,"require")||unsafe||globalRequireWritten){dependencyFacts.excludedRequire++;continue;}
+    const source=literalModule(node.arguments[0]);
+    if(source===undefined)dependencyFacts.unknownDynamic++;
+    else dependencyFacts.sites.push(dependencySite(node,source,/\.d\.(?:ts|mts|cts)$/i.test(path)?"type":"require"));
+  }
+  return { functions, exports, stars, entries, api, deadCode, dependencyFacts, data: data.finish(unsafe, stars), calls: pending.map(({ caller, node, scope }) =>
     ({ caller, target: reference(node.callee, scope), line: lineOf(node), column: (node.loc?.start.column ?? 0) + 1 })) };
 }
 

@@ -74,7 +74,7 @@ test("corrupt and stale cache cold-start; same-length edits invalidate by conten
   const corrupt = IncrementalDocumentation.deserialize(JSON.stringify(envelope));
   verify(corrupt, initial);
   assert.equal(corrupt.stats.parsed, 3);
-  const stale = IncrementalDocumentation.deserialize(serialized.replace("incremental-v5", "old-version"));
+  const stale = IncrementalDocumentation.deserialize(serialized.replace("incremental-v6", "old-version"));
   verify(stale, initial);
   assert.equal(stale.stats.parsed, 3);
   const changed = IncrementalDocumentation.deserialize(serialized);

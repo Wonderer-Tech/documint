@@ -51,6 +51,7 @@ export interface TodoComment {
 export interface FileAnalysis {
   callFacts?: import("./jsCallGraph").CallFacts;
   flows?: import("./sourceFlows").Flow[];
+  dependencyFacts?: import("./dependencyFacts").DependencyFacts;
   deadCode?: import("./deadCode").DeadFacts;
   complexity?: import("./complexity").ComplexityFacts;
   declarationsOnly?: boolean;
