@@ -44,7 +44,7 @@ export function flowFragments(report: FlowReport | undefined, nonce: string) {
         <ul data-df="impact-list"></ul>
       </section>
       ${report.journeyOmitted ? "<small>" + report.journeyOmitted + " additional entry candidates omitted from bounded journey previews. Explore the call graphs for details.</small>" : ""}
-      ${report.localFallback ? "<small>D2 was unavailable. Some diagrams use simplified local layouts.</small>" : report.partial ? "<small>Some diagrams were unavailable. See file notes for details.</small>" : ""}
+      ${report.partial ? "<small>Some diagrams were unavailable. See file notes for details.</small>" : ""}
     </section>`,
     script: `<script nonce="${nonce}" type="application/json" id="df-data">${data}</script>
     <script nonce="${nonce}">${flowScript}</script>`,

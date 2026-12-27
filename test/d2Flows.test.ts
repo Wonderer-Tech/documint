@@ -105,23 +105,25 @@ test("cancellation during diagram progress never returns a complete report", asy
   assert.equal(report.charts.length, 0);
 });
 
-test("a stalled D2 worker and stalled disposal cannot block interactive diagrams", {timeout:3000}, async () => {
+test("stalled workers restart once and fail explicitly without substitute geometry", {timeout:5000}, async () => {
   const project = analyze("export function run(x) { if (x) return 1; return 0; }");
-  const normal = await buildFlowReport(project);
   let attempts = 0, disposed = 0;
   const stalled = () => new Promise<never>(() => {});
-  const report = await buildFlowReport(project, () => false, [], undefined, undefined, undefined, undefined, {
+  await assert.rejects(buildFlowReport(project, () => false, [], undefined, undefined, undefined, undefined, {
     timeoutMs: 30,
     create: () => ({compile: () => { attempts++; return stalled(); }, dispose: () => { disposed++; return stalled(); }})
-  });
-  assert.equal(attempts, 1);
-  assert.equal(disposed, 1);
-  assert.equal(report.partial, true);
-  assert.deepEqual(report.charts, normal.charts);
-  for (const chart of report.charts) {
-    const layout = report.layouts[chart.layout];
-    assert.equal(layout.positions.length, chart.nodes.length);
-    assert.equal(layout.routes.length, chart.edges.length);
-    assert.ok(layout.routes.every(route => route.length >= 2));
-  }
+  }), /D2 layout 1.*D2 timeout/);
+  assert.equal(attempts, 2);
+  assert.equal(disposed, 2);
+});
+
+test("packaged D2 runs real WASM without dynamic JavaScript evaluation", async () => {
+  const {execFileSync}=await import("node:child_process");
+  const output=execFileSync(process.execPath,["--disallow-code-generation-from-strings","-e",`
+    const {D2}=require("./dist/d2/dist/node-cjs");
+    const engine=new D2();
+    engine.compile("a -> b").then(({diagram})=>console.log(diagram.shapes.length,diagram.connections.length))
+      .finally(()=>engine.dispose());
+  `],{encoding:"utf8",timeout:15000});
+  assert.equal(output.trim(),"2 1");
 });

@@ -24,7 +24,7 @@ interface EntryFact {
 }
 export interface CallFacts {
   functions: CallFunction[];
-  calls: { caller: string; target?: Reference; line: number; column: number }[];
+  calls: { caller: string; target?: Reference; render?:boolean; line: number; column: number }[];
   exports: { name: string; target?: Reference }[];
   stars: string[];
   data?: DataFacts;
@@ -33,7 +33,7 @@ export interface CallFacts {
 }
 export interface CallGraph {
   functions: CallFunction[];
-  edges: { from: string; to: string; sites: { line: number; column: number }[] }[];
+  edges: { from: string; to: string; sites: { line: number; column: number; render?:boolean }[] }[];
   unresolved: number;
   unresolvedByCaller: Record<string, number>;
   entries: JourneyEntry[];
@@ -105,6 +105,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
   const apiParameters = new Map<string, { request?: Binding; response?: Binding }>();
   const apiMembers: { caller: string; node: t.MemberExpression | t.OptionalMemberExpression; scope: Scope }[] = [];
   const pending: { caller: string; node: t.CallExpression | t.OptionalCallExpression; scope: Scope }[] = [];
+  const renders: {caller:string; node:t.JSXOpeningElement; scope:Scope}[]=[];
   const jsxHandlers: { node: t.JSXAttribute; scope: Scope }[] = [];
   const receiverWrites: { node: t.Node; scope: Scope }[] = [];
   const writes: { name: string; scope: Scope }[] = [];
@@ -272,6 +273,8 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     if (node.type === "AssignmentExpression" && unwrap(node.left).type === "Identifier")
       data.assignment(unwrap(node.left) as t.Identifier, node.right, scope, caller, node, node.operator);
     if (node.type === "ReturnStatement" && node.argument) data.returned(node.argument, scope, caller, node);
+    if(node.type==="JSXOpeningElement" && (node.name.type==="JSXMemberExpression" ||
+        node.name.type==="JSXIdentifier" && /^[A-Z_$]/.test(node.name.name))) renders.push({caller,node,scope});
     if (node.type === "JSXAttribute" && parent?.type === "JSXOpeningElement" &&
         parent.name.type === "JSXIdentifier" && /^[a-z]/.test(parent.name.name) && !parent.name.name.includes("-"))
       jsxHandlers.push({ node, scope });
@@ -501,7 +504,22 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
         const name = safeApiName(literal(node.arguments[0]));
         if (name) handler(caller).request.push({ location: "header", name, line: lineOf(node) });
       }
-      const response = responseReceiver(node.callee.object, scope, params.response);
+      const receiver=node.callee.object;
+      if(method && ["json","formData","text","arrayBuffer","blob"].includes(method) && matches(receiver,scope,params.request))
+        handler(caller).request.push({location:"body",type:method,line:lineOf(node)});
+      if(method==="get" && receiver.type==="MemberExpression" && access(receiver)==="searchParams" &&
+        receiver.object.type==="MemberExpression" && access(receiver.object)==="nextUrl" &&
+        matches(receiver.object.object,scope,params.request)){
+        const name=safeApiName(literal(node.arguments[0]));
+        if(name)handler(caller).request.push({location:"query",name,line:lineOf(node)});
+      }
+      const origin=reference(receiver,scope);
+      const webResponse=method==="json" && (receiver.type==="Identifier" && receiver.name==="Response" && !lookup(scope,"Response") ||
+        origin && "source" in origin && origin.source==="next/server" && origin.name==="NextResponse");
+      const options=node.arguments[1];
+      const status=options?.type==="ObjectExpression"?options.properties.find(p=>p.type==="ObjectProperty" && !p.computed && p.key.type==="Identifier" && p.key.name==="status"):undefined;
+      const response = webResponse ? {status:status?.type==="ObjectProperty"?statusCode(status.value):undefined} :
+        responseReceiver(receiver, scope, params.response);
       if (!response || !method || !["json","send","sendStatus","end","redirect","render"].includes(method)) continue;
       const arg = node.arguments[0];
       const result: ApiResponseEvidence = { method, status: method === "sendStatus" ? statusCode(arg) : response.status, line: lineOf(node) };
@@ -660,8 +678,18 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     anchor:(node,scope,owner)=>data.securityAnchor(node,scope,owner),
     transform:(input,call,scope,owner)=>data.securityTransform(input,call,scope,owner),
     domElement:(node,scope)=>typeof domReceiver(node,scope)==="object"},unsafe,securityParameters);
-  return { functions, exports, stars, entries, api, deadCode, dependencyFacts, securityFacts, securityRedactions:security.redactions, data: data.finish(unsafe, stars), calls: pending.map(({ caller, node, scope }) =>
-    ({ caller, target: reference(node.callee, scope), line: lineOf(node), column: (node.loc?.start.column ?? 0) + 1 })) };
+  const renderCalls=renders.flatMap(({caller,node,scope})=>{
+    const name=node.name;
+    let target:Reference|undefined;
+    if(name.type==="JSXIdentifier")target=reference({type:"Identifier",name:name.name},scope);
+    if(!unsafe && name.type==="JSXMemberExpression" && name.object.type==="JSXIdentifier"){
+      const binding=value({type:"Identifier",name:name.object.name},scope);
+      if(binding && "namespace" in binding)target={source:binding.namespace,name:name.property.name};
+    }
+    return target?[{caller,target,line:lineOf(node),column:(node.loc?.start.column??0)+1,render:true}]:[];
+  });
+  return { functions, exports, stars, entries, api, deadCode, dependencyFacts, securityFacts, securityRedactions:security.redactions, data: data.finish(unsafe, stars), calls: [...renderCalls,...pending.map(({ caller, node, scope }) =>
+    ({ caller, target: reference(node.callee, scope), line: lineOf(node), column: (node.loc?.start.column ?? 0) + 1 }))] };
 }
 
 const normalize = (path: string) => path.replace(/\\/g, "/");
@@ -672,11 +700,11 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
   const ids = new Set(functions.map(f => f.id));
   // Relative ESM specifiers only. Reuse exact project paths, support TS's
   // emitted-extension convention, and refuse ambiguous extensionless paths.
-  // Do not change the existing import graph or infer tsconfig/package aliases.
+  // Explicit local path mappings are resolved before graph linking.
   const workspacePaths = new Set(project.files.map(f => normalize(f.path)));
   const parsedPaths = new Set(files.keys());
   const imports = new Map([...files].map(([path, f]) => [path, new Map(f.imports.map(i =>
-    [i.source, relativeModulePath(path, i.source, workspacePaths, parsedPaths)]))]));
+    [i.source, relativeModulePath(path, i.source, workspacePaths, parsedPaths, project.aliases)]))]));
   const named = new Map([...files].map(([path, f]) => [path, new Map(f.callFacts!.exports.map(e => [e.name, e.target]))]));
   // undefined = unknown (including external/ambiguous), null = absent export.
   type Result = string | null | undefined;
@@ -723,7 +751,7 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
     const key = JSON.stringify([call.caller, to]);
     let edge = edges.get(key);
     if (!edge) { edge = { from: call.caller, to, sites: [] }; edges.set(key, edge); }
-    edge.sites.push({ line: call.line, column: call.column });
+    edge.sites.push({ line: call.line, column: call.column, ...(call.render?{render:true}:{}) });
   }
   for (const [path, file] of files) for (const [index, fact] of file.callFacts!.entries.entries()) {
     const targets = fact.targets.flatMap(t => {
@@ -731,8 +759,11 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
       return id ? [{ id, label: t.label }] : [];
     });
     if (fact.kind === "export" && !targets.length) continue;
+    const nextRoute=fact.kind==="export" && /^(?:src\/)?app\/(?:.*\/)?route\.[jt]sx?$/.test(path) &&
+      /^Export (GET|HEAD|POST|PATCH|PUT|DELETE|OPTIONS)$/.test(fact.label);
+    const nextPage=fact.label==="Export default" && /^(?:src\/)?app\/(?:.*\/)?(?:page|layout)\.[jt]sx?$/.test(path);
     entries.push({ id: JSON.stringify([path, fact.kind, fact.line, fact.column, index]),
-      kind: fact.kind, label: fact.label, path: file.path, line: fact.line, column: fact.column,
+      kind: nextRoute?"route":nextPage?"jsx":fact.kind, label: nextRoute?"Next.js "+fact.label.slice(7):nextPage?"Next.js "+path.split("/").pop():fact.label, path: file.path, line: fact.line, column: fact.column,
       targets, unresolved: fact.targets.length - targets.length,
       ...(fact.api ? { api: { ...fact.api, handlers: fact.targets.map(t => ({ label: t.label, id: resolved(path, t.target) || undefined })) } } : {}) });
   }

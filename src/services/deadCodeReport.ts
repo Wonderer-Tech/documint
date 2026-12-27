@@ -16,7 +16,7 @@ export function buildDeadCodeReport(project:ProjectAnalysis):DeadCodeReport{
   // rather than pretending a missing static import proves non-use.
   const exportChecksSuppressed=project.files.some(f=>f.deadCode?.dynamicImports);
   for(const f of project.files)for(const use of f.deadCode?.imports??[]){
-    const path=relativeModulePath(normalize(f.path),use.source,paths,parsed);
+    const path=relativeModulePath(normalize(f.path),use.source,paths,parsed, project.aliases);
     if(!path)continue;
     if(use.name===undefined)all.add(path);
     else{
@@ -29,6 +29,8 @@ export function buildDeadCodeReport(project:ProjectAnalysis):DeadCodeReport{
     const path=normalize(f.path),sites=[...facts.sites];
     if(!exportChecksSuppressed&&!all.has(path)){
       for(const e of facts.exports??[]){
+        if(/^(?:src\/)?app\/(?:.*\/)?route\.[jt]sx?$/.test(path) && /^(GET|POST|HEAD|PUT|PATCH|DELETE|OPTIONS)$/.test(e.name))continue;
+        if(/^(?:src\/)?app\/(?:.*\/)?(page|layout|loading|error|not-found|template)\.[jt]sx?$/.test(path)&&e.name==="default")continue;
         if(usage.get(path)?.has(e.name))continue;
         sites.push({...e,kind:"unobserved-export",reason:"No matching static import or re-export found in the scanned selection. Public APIs, framework conventions and external consumers may use this export."});
       }

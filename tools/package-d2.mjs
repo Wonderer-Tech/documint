@@ -27,3 +27,15 @@ for (const lang of ["bash", "graphql", "html", "json", "prisma", "scala", "scss"
   cpSync(dir + "/" + file, parsers + "/" + file);
   cpSync(dir + "/LICENSE", parsers + "/LICENSE-" + lang);
 }
+
+// The pinned Node worker evaluates the Go bootstrap with Function(source).
+// Load the same bundled bootstrap as a CommonJS module instead, including
+// when the host disables dynamic JS.
+import { readFileSync, writeFileSync } from "node:fs";
+function adaptRuntime(file, pattern, replacement) {
+  const path = "dist/d2/dist/node-cjs/" + file;
+  const source = readFileSync(path, "utf8");
+  if (!pattern.test(source)) throw Error("Review D2 runtime adapter after dependency upgrade: " + file);
+  writeFileSync(path, source.replace(pattern, replacement));
+}
+adaptRuntime("worker.js", /Function\(\w+\)\.call\(globalThis\)/, '(globalThis.crypto ??= require("node:crypto").webcrypto, require("../wasm/wasm_exec.js"))');

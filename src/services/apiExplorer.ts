@@ -13,7 +13,7 @@ export interface ApiHandler {
 }
 export interface ApiOperation {
   id: string;
-  origin: "Express" | "OpenAPI" | "Swagger";
+  origin: "Next.js" | "Express" | "OpenAPI" | "Swagger";
   method: HttpMethod;
   pattern?: string;
   mountedPatterns: string[];
@@ -45,7 +45,7 @@ export function expressOperations(project: ProjectAnalysis): ApiOperation[] {
   const exports = new Map([...sources].map(([p,f]) => [p,new Map(f.callFacts?.api?.exports.map(e => [e.name,e.router]) ?? [])]));
   function resolve(path: string, ref: ApiRouterRef, seen = new Set<string>()): string | undefined {
     if ("id" in ref) return routers.has(ref.id) ? ref.id : undefined;
-    const next = relativeModulePath(path,ref.source,paths,parsed);
+    const next = relativeModulePath(path,ref.source,paths,parsed, project.aliases);
     if (!next) return;
     const key = JSON.stringify([next,ref.name]);
     if (seen.size >= 128 || seen.has(key)) return;
@@ -252,9 +252,36 @@ export async function extractApiContract(file: WorkspaceFile): Promise<ApiOperat
   });
 }
 
+function nextOperations(project: ProjectAnalysis): ApiOperation[] {
+  const graph=project.callGraph;
+  if(!graph)return [];
+  const functions=new Map(graph.functions.map(f=>[f.id,f]));
+  const handlers=new Map(project.files.flatMap(f=>f.callFacts?.api?.handlers??[]).map(h=>[h.id,h]));
+  const operations:ApiOperation[]=[];
+  for(const entry of graph.entries){
+    if(entry.kind!=="route" || !entry.label.startsWith("Next.js "))continue;
+    const method=entry.label.slice(8) as HttpMethod;
+    const parts=normalize(entry.path).replace(/^(?:src\/)?app\//,"").split("/").slice(0,-1);
+    if(parts.some(p=>p.startsWith("_")||p.startsWith("(.")))continue;
+    const pattern="/"+parts.filter(p=>!/^\(.*\)$/.test(p)&&!p.startsWith("@")).join("/");
+    const request:ApiRequestEvidence[]=[];
+    for(const part of parts){
+      const param=/^\[\[?(\.\.\.)?([\w-]+)\]\]?$/.exec(part);
+      if(param)request.push({location:"path",name:param[2],required:!part.startsWith("[["),type:param[1]?"string[]":"string"});
+    }
+    const chain=entry.targets.map(({id,label})=>{
+      const fn=functions.get(id), evidence=handlers.get(id);
+      return {id,label,name:fn?.name,file:fn?.path,line:fn?.line,request:evidence?.request??[],responses:evidence?.responses??[]};
+    });
+    operations.push({id:"next:"+entry.id,origin:"Next.js",method,pattern,mountedPatterns:[pattern],
+      file:entry.path,line:entry.line,journeyId:entry.id,handlers:chain,request,responses:[],matches:[]});
+  }
+  return operations;
+}
+
 export async function buildApiExplorer(project: ProjectAnalysis, files: WorkspaceFile[] = [],
   cancelled = () => false, incremental?: IncrementalDocumentation): Promise<ApiExplorer> {
-  const operations = expressOperations(project); let unavailableContracts = 0;
+  const operations = [...expressOperations(project),...nextOperations(project)]; let unavailableContracts = 0;
   for (const file of files) {
     if (cancelled()) break;
     if (!/\.(?:json|ya?ml)$/i.test(file.path) || !/\b(?:openapi|swagger)\b/.test(file.content)) continue;
@@ -264,14 +291,14 @@ export async function buildApiExplorer(project: ProjectAnalysis, files: Workspac
     } catch { unavailableContracts++; }
   }
   // Suggest structural matches, never assert the contract is implemented.
-  const template = (path:string) => path.replace(/:([A-Za-z_]\w*)/g,"{$1}");
+  const template = (path:string) => path.replace(/\[([\w-]+)\]/g,"{$1}").replace(/:([A-Za-z_]\w*)/g,"{$1}");
   const source = new Map<string,ApiOperation[]>();
-  for (const op of operations) if (op.origin === "Express") for (const path of op.mountedPatterns) {
+  for (const op of operations) if (op.origin === "Express" || op.origin === "Next.js") for (const path of op.mountedPatterns) {
     const key = op.method+" "+template(path);
     if (!source.has(key)) source.set(key,[]);
     source.get(key)!.push(op);
   }
-  for (const op of operations) if (op.origin !== "Express" && op.pattern) {
+  for (const op of operations) if (op.origin !== "Express" && op.origin !== "Next.js" && op.pattern) {
     for (const match of source.get(op.method+" "+op.pattern) ?? []) {
       if (!op.matches.includes(match.id)) op.matches.push(match.id);
       if (!match.matches.includes(op.id)) match.matches.push(op.id);

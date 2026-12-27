@@ -29,7 +29,6 @@ export interface FlowReport {
   charts: (Flow & { group: string; layout: number })[];
   layouts: Layout[];
   partial: boolean;
-  localFallback?: boolean;
   impact?: ImpactIndex;
   journeyOmitted?: number;
   api?: ApiExplorer;
@@ -128,19 +127,7 @@ function bounded<T>(work: Promise<T>, ms: number, cancelled?: () => boolean): Pr
   });
 }
 
-// Preserve chart indices, source links and every directed edge during worker failure.
-function localLayout(flow: Flow): Layout {
-  const positions = flow.nodes.map((_, i) => ({x: 30, y: 30 + i * 124}));
-  const routes = flow.edges.map(({from, to}, i) => {
-    const a = positions[from], b = positions[to];
-    if (to === from + 1) return [{x:a.x+92,y:a.y+72},{x:b.x+92,y:b.y}];
-    const side = to > from ? 1 : -1;
-    const x = a.x + (side > 0 ? 184 : 0);
-    const lane = x + side * (54 + 18 * (i % 12));
-    return [{x,y:a.y+22},{x:lane,y:a.y+22},{x:lane,y:b.y+50},{x,y:b.y+50}];
-  });
-  return {positions, routes};
-}
+class D2LayoutError extends Error {}
 
 async function compileLayout(engine: Engine, source: string, flow: Flow): Promise<Layout> {
   const { diagram } = await engine.compile(source);
@@ -162,7 +149,6 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
   const report: FlowReport = { charts: [], layouts: [], partial: false, impact: buildImpactIndex(project) };
   const cache = new Map<string, number>();
   let engine: Engine | undefined;
-  let offline = false, fallback = 0;
   const shutdown = async () => {
     const current = engine;
     engine = undefined;
@@ -212,7 +198,7 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
       if (force || now - lastProgress >= 1000) {
         lastProgress = now;
         onProgress?.({ stage: "layouts", completed, total: inventory.length, compiled, reused,
-          message: `Building ${offline ? "local" : "D2"} diagrams: ${completed} / ${inventory.length} (${compiled} compiled, ${reused} reused, ${fallback} fallback)...` });
+          message: `Building D2 diagrams: ${completed} / ${inventory.length} (${compiled} compiled, ${reused} reused)...` });
       }
     };
     layoutProgress(true);
@@ -225,53 +211,47 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
       const source = topology(chart);
       let layout = cache.get(source);
       if (layout === undefined) {
-        try {
-          let geometry = incremental?.getLayout(source, chart.nodes.length, chart.edges.length);
-          if (!geometry) {
-            if (!offline) {
-              try {
-                if (!engine) {
-                  if (options) engine = options.create();
-                  else {
-                    const bundled = join(__dirname, "d2/dist/node-cjs/index.js");
-                    const runtime: typeof import("@d2lang/d2") = createRequire(__filename)(
-                      existsSync(bundled) ? bundled : "@d2lang/d2");
-                    engine = new runtime.D2();
-                  }
+        let geometry = incremental?.getLayout(source, chart.nodes.length, chart.edges.length);
+        if (geometry) reused++;
+        else {
+          for (let attempt=0; attempt<2; attempt++) {
+            if (cancelled()) break;
+            try {
+              if (!engine) {
+                if (options) engine = options.create();
+                else {
+                  const bundled = join(__dirname, "d2/dist/node-cjs/index.js");
+                  const runtime: typeof import("@d2lang/d2") = createRequire(__filename)(
+                    existsSync(bundled) ? bundled : "@d2lang/d2");
+                  engine = new runtime.D2();
                 }
-                geometry = await bounded(compileLayout(engine, source, chart), options?.timeoutMs ?? 10000, cancelled);
-                incremental?.setLayout(source, geometry);
-                compiled++;
-              } catch {
-                report.partial = true;
-                if (cancelled()) break;
-                offline = true;
-                report.localFallback = true;
-                onProgress?.({stage: "layouts", completed: completed - 1, total: inventory.length,
-                  compiled, reused, message: "D2 worker unavailable. Continuing with local diagram layouts..."});
-                await shutdown();
               }
+              geometry = await bounded(compileLayout(engine, source, chart), options?.timeoutMs ?? 10000, cancelled);
+              break;
+            } catch (error) {
+              await shutdown();
+              if (cancelled()) break;
+              const reason = error instanceof Error ? error.message.slice(0,240) : "unknown worker failure";
+              const message = `D2 layout ${completed}/${inventory.length} (${chart.group}): ${reason}`;
+              if (attempt) throw new D2LayoutError(message);
+              onProgress?.({stage:"layouts",completed:completed-1,total:inventory.length,compiled,reused,
+                message:message + ". Restarting D2 worker..."});
             }
-            if (!geometry) {
-              geometry = localLayout(chart);
-              fallback++;
-            }
-          } else reused++;
-          layout = report.layouts.push(geometry) - 1;
-          cache.set(source, layout);
-        } catch {
-          report.partial = true;
-          layoutProgress();
-          if (!report.layouts.length) break;
-          continue;
+          }
+          if (!geometry) { report.partial=true; break; }
+          incremental?.setLayout(source,geometry);
+          compiled++;
         }
+        layout = report.layouts.push(geometry) - 1;
+        cache.set(source, layout);
       } else reused++;
       report.charts.push({ ...chart, layout });
       layoutProgress();
     }
     if (cancelled()) report.partial = true;
     layoutProgress(true);
-  } catch {
+  } catch (error) {
+    if (error instanceof D2LayoutError) throw error;
     report.partial = true;
   } finally {
     await shutdown();

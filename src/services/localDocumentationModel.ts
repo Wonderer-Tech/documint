@@ -39,6 +39,7 @@ export interface LocalDocumentationFile {
   language: string;
   lineCount: number;
   description?: LocalDescription;
+  sourceSummary?: string;
   imports: SourceImport[];
   symbols: SourceSymbol[];
   exportedSymbols: SourceSymbol[];
@@ -158,6 +159,17 @@ export function buildLocalDocumentationModel(
     project.entryPoints.map((value) => normalizeProjectPath(value)),
   );
 
+  // Keep inferred summaries separate from authored comments and README evidence.
+  const functions=new Map(project.callGraph?.functions.map(fn=>[fn.id,fn]));
+  const behavior=new Map<string,Set<string>>();
+  for(const edge of project.callGraph?.edges??[]){
+    const caller=functions.get(edge.from),target=functions.get(edge.to);
+    if(!caller || !target || target.name==="(anonymous)")continue;
+    const path=normalizeProjectPath(caller.path);
+    const descriptions=behavior.get(path)??new Set<string>();
+    if(descriptions.size<3)descriptions.add(caller.name+" "+(edge.sites.every(s=>s.render)?"renders":"calls")+" "+target.name);
+    behavior.set(path,descriptions);
+  }
   const fileModels: LocalDocumentationFile[] = sortedFiles.map((file) => {
     const filePath = normalizeProjectPath(file.path);
     const analysis = analysisByPath.get(filePath);
@@ -180,7 +192,40 @@ export function buildLocalDocumentationModel(
       (symbol) => !symbol.exported,
     );
 
+    const summary:string[]=[];
+    const route=/^(?:src\/)?app\/(.*?)(?:\/)?(page|layout|route)\.[jt]sx?$/.exec(filePath);
+    if(route && /(^|\/)(page|layout|route)\.[jt]sx?$/.test(filePath)){
+      const pathname="/"+route[1].split("/").filter(p=>p&&!/^\(.*\)$/.test(p)&&!p.startsWith("@")).join("/");
+      const methods=analysis.callFacts?.exports.filter(e=>/^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(e.name)).map(e=>e.name);
+      summary.push(route[2]==="route"?"Route "+pathname+(methods?.length?" handles "+methods.join(", "):""):"Next.js "+route[2]+" for "+pathname);
+    }
+    const names=exportedSymbols.slice(0,4).map(s=>s.name);
+    if(names.length)summary.push("Exports "+names.join(", ")+(exportedSymbols.length>4?" and "+(exportedSymbols.length-4)+" more":""));
+    else if(internalSymbols.length)summary.push("Defines "+internalSymbols.slice(0,3).map(s=>s.name).join(", "));
+    const data=analysis.callFacts?.data;
+    if(data && !description){
+      const labels=new Map(data.nodes.filter(n=>n.kind==="parameter").map(n=>[n.id,n.label]));
+      const exports=new Set(analysis.callFacts?.exports.flatMap(e=>e.target && "id" in e.target?[e.target.id]:[]));
+      for(const signature of data.signatures.filter(f=>exports.has(f.owner)).slice(0,2)){
+        const fn=functions.get(signature.owner);
+        if(!fn)continue;
+        const args=signature.parameters.flat().map(id=>labels.get(id)).filter(Boolean).slice(0,6);
+        const result=signature.returns.length?"has a value-returning path":"";
+        const details=[args.length?"takes "+args.join(", "):"",result].filter(Boolean);
+        if(details.length)summary.push(fn.name+" "+details.join(" and "));
+      }
+    }
+    summary.push(...(behavior.get(filePath)??[]));
+    const uses=[...(dependencyIndex.uses.get(filePath)??[])].sort();
+    if(uses.length)summary.push("Uses "+uses.slice(0,3).join(", ")+(uses.length>3?" and "+(uses.length-3)+" more":""));
+    if(!summary.length && file.content.trim()){
+      const name=filePath.split("/").pop()!;
+      if(/\.(css|scss|less)$/i.test(name))summary.push("Defines styles in "+name+(/@media\b/.test(file.content)?" with media queries":"")+(/--[\w-]+\s*:/.test(file.content)?" and custom properties":""));
+      else if(/^(tsconfig|jsconfig|package)\.json$/.test(name))summary.push("Project configuration in "+name);
+      else if(analysis.imports.length)summary.push("Imports "+analysis.imports.length+" module references");
+    }
     return {
+      ...(summary.length&&!description?{sourceSummary:summary.join(". ")+ "."}:{}),
       path: filePath,
       module: structuralModuleName(filePath),
       language: file.language,

@@ -33,8 +33,8 @@ test("persistent incremental facts reparse only changed sources and relink fresh
   assert.equal(cache.stats.parsed, 1);
   assert.equal(cache.stats.reused, 2);
   assert.equal(graph.callGraph?.edges.length, 0);
-  assert.equal(cache.stats.rendered, 1);
-  assert.equal(cache.stats.sectionsReused, 2);
+  assert.equal(cache.stats.rendered, 2, "the caller summary must drop its stale resolved call");
+  assert.equal(cache.stats.sectionsReused, 1);
   const warm = IncrementalDocumentation.deserialize(cache.serialize());
   verify(warm, edited);
   assert.equal(warm.stats.parsed, 0);
@@ -74,7 +74,7 @@ test("corrupt and stale cache cold-start; same-length edits invalidate by conten
   const corrupt = IncrementalDocumentation.deserialize(JSON.stringify(envelope));
   verify(corrupt, initial);
   assert.equal(corrupt.stats.parsed, 3);
-  const stale = IncrementalDocumentation.deserialize(serialized.replace("incremental-v8", "old-version"));
+  const stale = IncrementalDocumentation.deserialize(serialized.replace("incremental-v9", "old-version"));
   verify(stale, initial);
   assert.equal(stale.stats.parsed, 3);
   const changed = IncrementalDocumentation.deserialize(serialized);

@@ -13,7 +13,7 @@ export function apiExplorerFragments(report: FlowReport | undefined, nonce: stri
       <div class="da-filters">
         <input data-da="search" type="search" aria-label="Search API endpoints" placeholder="Search path, method, handler or source…">
         <select data-da="method" aria-label="Filter by HTTP method"><option value="">All methods</option></select>
-        <select data-da="origin" aria-label="Filter by evidence"><option value="">All evidence</option><option>Express</option><option>OpenAPI</option><option>Swagger</option></select>
+        <select data-da="origin" aria-label="Filter by evidence"><option value="">All evidence</option><option>Express</option><option>Next.js</option><option>OpenAPI</option><option>Swagger</option></select>
       </div>
       <div class="da-grid">
         <div class="da-list"><div data-da="list" role="group" aria-label="Endpoints"></div>
@@ -104,15 +104,15 @@ export const apiExplorerScript = String.raw`
     selected=op;
     detail.replaceChildren();
     if (!op) {
-      element('p',operations.length?'No endpoints match the filters.':'No supported Express registrations or OpenAPI/Swagger operations found.',detail,'da-muted');
+      element('p',operations.length?'No endpoints match the filters.':'No supported Next.js routes, Express registrations or OpenAPI/Swagger operations found.',detail,'da-muted');
       return;
     }
     const head=element('div',undefined,detail,'da-title');
     pill(op,head);element('strong',label(op),head);
-    element('p',op.origin==='Express'?'Source registration':'Declared API contract · not verified implementation',detail,'da-muted');
+    element('p',(op.origin==='Express'||op.origin==='Next.js')?'Source registration':'Declared API contract · not verified implementation',detail,'da-muted');
     const links=element('div',undefined,detail,'da-links');source(links,op.file,op.line);
     flow(links,'Feature journey',journeys.get(op.journeyId));
-    if (op.origin==='Express') {
+    if ((op.origin==='Express'||op.origin==='Next.js')) {
       const paths=group(detail,'Route evidence');
       element('p','Registration: '+(op.pattern||'dynamic or withheld'),paths);
       if (op.mountedPatterns.length) {

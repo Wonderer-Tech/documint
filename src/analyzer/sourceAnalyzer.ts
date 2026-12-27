@@ -1,3 +1,4 @@
+import { aliasResolver } from "./pathAliases";
 import { resolveDataGraph } from "./jsDataFlow";
 import { resolveCallGraph } from "./jsCallGraph";
 import * as path from "path";
@@ -53,6 +54,8 @@ export class SourceAnalyzer extends BaseSourceAnalyzer {
   analyzeProject(files: WorkspaceFile[], analyzeFile?: (file: WorkspaceFile) => FileAnalysis): ProjectAnalysis {
     const project = super.analyzeProject(files, analyzeFile);
     const pathIndex = new Set(project.files.map((file) => normalize(file.path)));
+    const resolveAlias = aliasResolver(files,pathIndex);
+    const aliases: Record<string,string> = {};
     const existingEdges = new Set(
       project.internalDependencies.map((edge) =>
         dependencyKey(edge.from, edge.to, edge.source),
@@ -67,7 +70,19 @@ export class SourceAnalyzer extends BaseSourceAnalyzer {
       const fromPath = normalize(file.path);
       const baseDir = path.posix.dirname(fromPath);
 
+      for (const source of new Set([...file.imports.map(i=>i.source),...(file.dependencyFacts?.sites??[]).map(i=>i.source)])) {
+        const target=resolveAlias(fromPath,source);
+        if(target) aliases[JSON.stringify([fromPath,source])]=target;
+      }
       for (const sourceImport of file.imports) {
+        const alias=aliases[JSON.stringify([fromPath,sourceImport.source])];
+        if(alias){
+          sourceImport.resolvedPath=alias;
+          const key=dependencyKey(file.path,alias,sourceImport.source);
+          if(!existingEdges.has(key))project.internalDependencies.push({from:file.path,to:alias,source:sourceImport.source});
+          existingEdges.add(key);
+          continue;
+        }
         if (sourceImport.resolvedPath || !sourceImport.source.startsWith(".")) {
           continue;
         }
@@ -101,8 +116,13 @@ export class SourceAnalyzer extends BaseSourceAnalyzer {
       }
     }
 
+    if(Object.keys(aliases).length){
+      project.aliases=aliases;
+      const remaining=new Set(project.files.flatMap(f=>f.imports.filter(i=>!i.resolvedPath).map(i=>this.packageName(i.source,f.language))));
+      project.externalDependencies=project.externalDependencies.filter(name=>remaining.has(name));
+    }
     project.callGraph = resolveCallGraph(project);
-    project.dataGraph = resolveDataGraph(project.files.flatMap(f => f.callFacts?.data ? [f.callFacts.data] : []), project.callGraph, project.files.map(f => f.path));
+    project.dataGraph = resolveDataGraph(project.files.flatMap(f => f.callFacts?.data ? [f.callFacts.data] : []), project.callGraph, project.files.map(f => f.path), aliases);
     return project;
   }
 }

@@ -69,7 +69,7 @@ export function buildCircularDependencyReport(project:ProjectAnalysis):CycleRepo
       const {sites,unknownDynamic,excludedRequire}=f.dependencyFacts;
       coverage.unknownDynamic+=unknownDynamic;coverage.excludedRequire+=excludedRequire;
       for(const s of sites){
-        const to=relativeModulePath(from,s.source,paths,paths);
+        const to=relativeModulePath(from,s.source,paths,paths, project.aliases);
         if(to)record(from,to,s);
         else if(s.source.startsWith("./")||s.source.startsWith("../"))coverage.unresolvedRelative++;
         else coverage.nonRelative++;

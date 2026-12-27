@@ -61,7 +61,7 @@ export function renderLocalFileDocumentationFromModel(
     "",
     file.description
       ? `> ${escapeMarkdownPlainText(file.description.text)}  \n> _Source: ${descriptionSourceLabel(file.description.source)}${file.description.line ? `, line ${file.description.line}` : ""}._`
-      : "> _No module-level description found._",
+      : file.sourceSummary ? `> ${escapeMarkdownPlainText(file.sourceSummary)}  \n> _Derived from source analysis._` : "> _No module-level description found._",
     "",
     `**Module:** ${inlineCode(file.module)} · **Language:** ${inlineCode(file.language)} · **Lines:** ${file.lineCount}`,
     "",

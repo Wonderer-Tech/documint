@@ -1,9 +1,11 @@
 import { posix } from "node:path";
 
 // Conservative relative ESM resolution shared by static call/data graphs.
-// No aliases inferred from package names, tsconfig, or external modules.
+// Alias targets must also belong to the parsed selection.
 export function relativeModulePath(path: string, source: string, workspacePaths: ReadonlySet<string>,
-  parsedPaths: ReadonlySet<string>): string | undefined {
+  parsedPaths: ReadonlySet<string>, aliases?:Record<string,string>): string | undefined {
+  const alias=aliases?.[JSON.stringify([path,source])];
+  if(alias)return parsedPaths.has(alias)?alias:undefined;
   if (!source.startsWith("./") && !source.startsWith("../")) return;
   const base = posix.normalize(posix.join(posix.dirname(path), source));
   if (workspacePaths.has(base)) return parsedPaths.has(base) ? base : undefined;

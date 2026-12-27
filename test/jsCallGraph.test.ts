@@ -151,3 +151,45 @@ test("instance field initializers have their own caller context, separate from m
   const graph = analyze({ "app.ts": "function work() {} class C { field = work(); static staticField = work(); }" });
   assert.deepEqual(names(graph), [["app.ts:field", "app.ts:work", 1], ["app.ts:(module)", "app.ts:work", 1]]);
 });
+
+test("Next.js routes, JSONC aliases and scoped React render edges share source facts", async () => {
+  const { buildApiExplorer } = await import("../src/services/apiExplorer");
+  const { buildLocalDocumentationModel } = await import("../src/services/localDocumentationModel");
+  const files = Object.entries({
+    "tsconfig.json": '{"compilerOptions":{"paths":{"@/*":["./src/*"],"ui/*":["./src/ui/*"],},}}',
+    "src/app/(admin)/api/item/[id]/route.ts": 'import {save} from "@/store"; export async function POST(req: Request){ const body=await req.json(); return Response.json({ok:save(body)}, {status:201}); } export const DELETE=()=>Response.json({});',
+    "src/store.ts": "export function save(body:unknown){return body}",
+    "src/ui/Card.tsx": "export default function Card(){return <span/>}",
+    "src/app/page.tsx": 'import Card from "ui/Card"; export default function Page(){return <Card/>} function Shadow(Card:any){return <Card/>}'
+  }).map(([path,content])=>({path,content,language:path.endsWith(".json")?"json":path.endsWith("tsx")?"typescriptreact":"typescript"}));
+  const p=new SourceAnalyzer().analyzeProject(files);
+  assert.equal(p.internalDependencies.length,2);
+  assert.deepEqual(p.externalDependencies,[]);
+  const graph=p.callGraph!;
+  assert.equal(graph.edges.filter(e=>e.sites.some(s=>s.render)).length,1);
+  assert.ok(graph.edges.some(e=>graph.functions.find(f=>f.id===e.to)?.name==="save"));
+  const ops=(await buildApiExplorer(p,files)).operations;
+  assert.deepEqual(ops.map(o=>o.method),["DELETE","POST"]);
+  assert.equal(ops[1].pattern,"/api/item/[id]");
+  assert.equal(ops[1].handlers[0].responses[0].status,"201");
+  assert.equal(ops[1].handlers[0].request[0].location,"body");
+  const model=buildLocalDocumentationModel("fixture",files,p);
+  assert.match(model.files.find(f=>f.path.endsWith("page.tsx"))!.sourceSummary!,/Page renders Card/);
+});
+
+test("explicit aliases obey scoped JSONC configs, target order, shadowing and ambiguous candidates",()=>{
+  const files=Object.entries({
+    "base.json":'{"compilerOptions":{"baseUrl":".","paths":{"@/*":["absent/*","src/*"]}}}',
+    "tsconfig.json":'{// inherited mappings\n"extends":"./base"}',
+    "src/root.ts":'import {run} from "@/work"; import {no} from "@/amb"; run(); no();',
+    "src/work.ts":"export function run(){}",
+    "src/amb.ts":"export function no(){}",
+    "src/amb.js":"export function no(){}",
+    "src/sub/jsconfig.json":'{"compilerOptions":{"paths":{"@/*":["./*"]}}}',
+    "src/sub/index.ts":'import {run} from "@/work"; run();',
+    "src/sub/work.ts":"export function run(){}",
+  }).map(([path,content])=>({path,content,language:path.endsWith(".json")?"json":"typescript"}));
+  const p=new SourceAnalyzer().analyzeProject(files);
+  assert.deepEqual(p.internalDependencies.map(e=>e.to).sort(),["src/sub/work.ts","src/work.ts"]);
+  assert.equal(p.callGraph!.edges.length,2);
+});

@@ -169,7 +169,7 @@ export class DataCollector<S> {
 
 // Exact call-site identity from the existing scope-aware resolver. A return
 // from a generator is not the generator object produced by invoking it.
-export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: string[]): DataGraph {
+export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: string[], aliases?:Record<string,string>): DataGraph {
   const nodes = facts.flatMap(f => f.nodes);
   const edges = facts.flatMap(f => f.edges);
   const normalize = (path: string) => path.replace(/\\/g, "/");
@@ -189,7 +189,7 @@ export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: st
     const named = explicit.get(path)!;
     seen.add(key);
     const resolve = (source: string, imported: string): Result => {
-      const target = relativeModulePath(path, source, workspacePaths, parsedPaths);
+      const target = relativeModulePath(path, source, workspacePaths, parsedPaths, aliases);
       return target ? exported(target, imported, seen, budget) : undefined;
     };
     try {
@@ -208,7 +208,7 @@ export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: st
     } finally { seen.delete(key); }
   }
   for (const fact of facts) for (const value of fact.imports) {
-    const target = relativeModulePath(normalize(fact.path), value.source, workspacePaths, parsedPaths);
+    const target = relativeModulePath(normalize(fact.path), value.source, workspacePaths, parsedPaths, aliases);
     if (!target) continue;
     const key = JSON.stringify([target, value.name]);
     if (!cache.has(key)) cache.set(key, exported(target, value.name, new Set(), { remaining: 2048 }));

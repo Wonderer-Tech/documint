@@ -67,6 +67,7 @@ export interface FileAnalysis {
 }
 
 export interface ProjectAnalysis {
+  aliases?: Record<string,string>;
   dataGraph?: import("./jsDataFlow").DataGraph;
   callGraph?: import("./jsCallGraph").CallGraph;
   files: FileAnalysis[];
@@ -1658,7 +1659,7 @@ export class SourceAnalyzer {
     return this.normalize(path.posix.join(baseDir, importSource));
   }
 
-  private packageName(importSource: string, language?: string): string {
+  protected packageName(importSource: string, language?: string): string {
     if (language === "python") {
       return importSource.split(".")[0];
     }
