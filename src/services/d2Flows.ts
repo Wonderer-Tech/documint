@@ -29,6 +29,7 @@ export interface FlowReport {
   charts: (Flow & { group: string; layout: number })[];
   layouts: Layout[];
   partial: boolean;
+  localFallback?: boolean;
   impact?: ImpactIndex;
   journeyOmitted?: number;
   api?: ApiExplorer;
@@ -114,7 +115,34 @@ function topology(flow: Flow) {
     ...flow.edges.map(e => "n" + e.from + " -> n" + e.to)].join("\n");
 }
 
-async function compileLayout(engine: D2, source: string, flow: Flow): Promise<Layout> {
+type Engine = Pick<D2, "compile" | "dispose">;
+function bounded<T>(work: Promise<T>, ms: number, cancelled?: () => boolean): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => stop(new Error("D2 timeout")), ms);
+    const poll = cancelled ? setInterval(() => {
+      if (cancelled()) stop(new Error("Cancelled"));
+    }, 150) : undefined;
+    function clear() { clearTimeout(timer); clearInterval(poll); }
+    function stop(error: unknown) { clear(); reject(error); }
+    work.then(value => { clear(); resolve(value); }, stop);
+  });
+}
+
+// Preserve chart indices, source links and every directed edge during worker failure.
+function localLayout(flow: Flow): Layout {
+  const positions = flow.nodes.map((_, i) => ({x: 30, y: 30 + i * 124}));
+  const routes = flow.edges.map(({from, to}, i) => {
+    const a = positions[from], b = positions[to];
+    if (to === from + 1) return [{x:a.x+92,y:a.y+72},{x:b.x+92,y:b.y}];
+    const side = to > from ? 1 : -1;
+    const x = a.x + (side > 0 ? 184 : 0);
+    const lane = x + side * (54 + 18 * (i % 12));
+    return [{x,y:a.y+22},{x:lane,y:a.y+22},{x:lane,y:b.y+50},{x,y:b.y+50}];
+  });
+  return {positions, routes};
+}
+
+async function compileLayout(engine: Engine, source: string, flow: Flow): Promise<Layout> {
   const { diagram } = await engine.compile(source);
   const positions = flow.nodes.map((_, i) => diagram.shapes.find(s => s.id === "n" + i)!.pos);
   const connections = [...(diagram.connections ?? [])];
@@ -130,10 +158,20 @@ export type FlowBuildProgress =
   | { stage: "analysis"; message: string }
   | { stage: "layouts"; completed: number; total: number; compiled: number; reused: number; message: string };
 
-export async function buildFlowReport(project: ProjectAnalysis, cancelled = () => false, files: WorkspaceFile[] = [], incremental?: IncrementalDocumentation, coverage?:CoverageInputs,architecture?:ArchitectureInputs, onProgress?: (progress: FlowBuildProgress) => void): Promise<FlowReport> {
+export async function buildFlowReport(project: ProjectAnalysis, cancelled = () => false, files: WorkspaceFile[] = [], incremental?: IncrementalDocumentation, coverage?:CoverageInputs,architecture?:ArchitectureInputs, onProgress?: (progress: FlowBuildProgress) => void, options?: {create: () => Engine; timeoutMs: number}): Promise<FlowReport> {
   const report: FlowReport = { charts: [], layouts: [], partial: false, impact: buildImpactIndex(project) };
   const cache = new Map<string, number>();
-  let engine: D2 | undefined;
+  let engine: Engine | undefined;
+  let offline = false, fallback = 0;
+  const shutdown = async () => {
+    const current = engine;
+    engine = undefined;
+    if (!current) return;
+    // D2.dispose itself waits for ready, which may never settle during startup.
+    const worker = (current as {worker?: {terminate?: () => Promise<number>}}).worker;
+    try { await bounded(current.dispose(), 500); }
+    catch { try { void worker?.terminate?.().catch(() => {}); } catch {} }
+  };
   try {
     const stage = (message: string) => onProgress?.({ stage: "analysis", message });
     stage("Analyzing API endpoints and database relationships...");
@@ -174,7 +212,7 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
       if (force || now - lastProgress >= 1000) {
         lastProgress = now;
         onProgress?.({ stage: "layouts", completed, total: inventory.length, compiled, reused,
-          message: `Building D2 diagrams: ${completed} / ${inventory.length} (${compiled} compiled, ${reused} reused)...` });
+          message: `Building ${offline ? "local" : "D2"} diagrams: ${completed} / ${inventory.length} (${compiled} compiled, ${reused} reused, ${fallback} fallback)...` });
       }
     };
     layoutProgress(true);
@@ -190,15 +228,34 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
         try {
           let geometry = incremental?.getLayout(source, chart.nodes.length, chart.edges.length);
           if (!geometry) {
-            if (!engine) {
-              const bundled = join(__dirname, "d2/dist/node-cjs/index.js");
-              const runtime: typeof import("@d2lang/d2") = createRequire(__filename)(
-                existsSync(bundled) ? bundled : "@d2lang/d2");
-              engine = new runtime.D2();
+            if (!offline) {
+              try {
+                if (!engine) {
+                  if (options) engine = options.create();
+                  else {
+                    const bundled = join(__dirname, "d2/dist/node-cjs/index.js");
+                    const runtime: typeof import("@d2lang/d2") = createRequire(__filename)(
+                      existsSync(bundled) ? bundled : "@d2lang/d2");
+                    engine = new runtime.D2();
+                  }
+                }
+                geometry = await bounded(compileLayout(engine, source, chart), options?.timeoutMs ?? 10000, cancelled);
+                incremental?.setLayout(source, geometry);
+                compiled++;
+              } catch {
+                report.partial = true;
+                if (cancelled()) break;
+                offline = true;
+                report.localFallback = true;
+                onProgress?.({stage: "layouts", completed: completed - 1, total: inventory.length,
+                  compiled, reused, message: "D2 worker unavailable. Continuing with local diagram layouts..."});
+                await shutdown();
+              }
             }
-            geometry = await compileLayout(engine, source, chart);
-            incremental?.setLayout(source, geometry);
-            compiled++;
+            if (!geometry) {
+              geometry = localLayout(chart);
+              fallback++;
+            }
           } else reused++;
           layout = report.layouts.push(geometry) - 1;
           cache.set(source, layout);
@@ -217,7 +274,7 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
   } catch {
     report.partial = true;
   } finally {
-    await engine?.dispose().catch(() => {});
+    await shutdown();
   }
   return report;
 }
