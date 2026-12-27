@@ -3,8 +3,11 @@ import type { FlowReport } from "./d2Flows";
 export function apiExplorerFragments(report: FlowReport | undefined, nonce: string) {
   if (!report?.api) return { toc:"",markup:"",styles:"",script:"" };
   // Store only data; no source string is interpreted as markup or script.
-  const data = JSON.stringify({ ...report.api, charts: report.charts.map((chart,index) =>
-    ({ index, group:chart.group, journeyId:chart.journeyId, functionId:chart.functionId })) }).replace(/</g,"\\u003c");
+  const targets=new Set(report.api.operations.flatMap(op=>op.handlers.map(h=>h.id)));
+  const journeys=new Set(report.api.operations.map(op=>op.journeyId));
+  const data = JSON.stringify({ ...report.api, charts: report.charts.flatMap((chart,index) =>
+    (chart.journeyId&&journeys.has(chart.journeyId)||chart.functionId&&targets.has(chart.functionId))
+      ? [{ index, group:chart.group, journeyId:chart.journeyId, functionId:chart.functionId }] : []) }).replace(/</g,"\\u003c");
   return {
     toc:'<ul><li><a class="toc-link level-1" href="#dm-api"><span class="toc-text">API explorer</span></a></li></ul>',
     styles,

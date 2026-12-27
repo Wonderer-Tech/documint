@@ -1,14 +1,14 @@
 import { SecurityCollector, propertyName, securityLiteral, type SecurityFacts, type ApiOrigin } from "./securityFacts";
 import { collectDependencyFacts, dependencySite, literalModule, type DependencyFacts } from "./dependencyFacts";
 import { babelSite, babelUnreachable, deadFacts, moduleUses, type DeadFacts, type DeadSite } from "./deadCode";
-import { HTTP_METHODS, safeApiPattern, safeApiName, type ApiRouteRegistration, type ResolvedApiRoute, type ApiRouteFacts, type ApiRouter, type ApiRouterRef, type ApiHandlerEvidence, type ApiRequestLocation, type ApiResponseEvidence } from "./apiEvidence";
+import { type HttpMethod, HTTP_METHODS, safeApiPattern, safeApiName, type ApiRouteRegistration, type ResolvedApiRoute, type ApiRouteFacts, type ApiRouter, type ApiRouterRef, type ApiHandlerEvidence, type ApiRequestLocation, type ApiResponseEvidence } from "./apiEvidence";
 import { DataCollector, type DataFacts } from "./jsDataFlow";
 import { relativeModulePath } from "./jsModuleResolution";
 import { VISITOR_KEYS, isReferenced } from "@babel/types";
 import type * as t from "@babel/types";
 import type { ProjectAnalysis } from "./sourceAnalyzer";
 
-export interface CallFunction { id: string; name: string; path: string; line: number }
+export interface CallFunction { serverAction?:boolean; id: string; name: string; path: string; line: number }
 type Reference = { id: string } | { source: string; name: string };
 type Value = Reference | { namespace: string };
 export interface JourneyEntry {
@@ -22,7 +22,9 @@ interface EntryFact {
   targets: { target?: Reference; label: string }[];
   api?: ApiRouteRegistration;
 }
+export interface WebStep { form?:boolean; owner:string; path:string; line:number; method:string; url?:string; database?:string }
 export interface CallFacts {
+  webSteps?:WebStep[];
   functions: CallFunction[];
   calls: { caller: string; target?: Reference; render?:boolean; line: number; column: number }[];
   exports: { name: string; target?: Reference }[];
@@ -105,6 +107,11 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
   const apiParameters = new Map<string, { request?: Binding; response?: Binding }>();
   const apiMembers: { caller: string; node: t.MemberExpression | t.OptionalMemberExpression; scope: Scope }[] = [];
   const pending: { caller: string; node: t.CallExpression | t.OptionalCallExpression; scope: Scope }[] = [];
+  const webSteps:WebStep[]=[];
+  const inlineActions=new Map<string,t.Function>();
+  const asyncIds=new Set<string>();
+  const serverModule=program.directives.some(d=>d.value.value==="use server");
+  const forms:{node:t.JSXOpeningElement;scope:Scope;caller:string}[]=[];
   const renders: {caller:string; node:t.JSXOpeningElement; scope:Scope}[]=[];
   const jsxHandlers: { node: t.JSXAttribute; scope: Scope }[] = [];
   const receiverWrites: { node: t.Node; scope: Scope }[] = [];
@@ -136,6 +143,10 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     security.observe(node,scope,caller,parent);
     if (isFunction(node)) {
       const id = functionId(node, parent);
+      if(node.async){
+        asyncIds.add(id);
+        if(node.body.type==="BlockStatement" && node.body.directives.some(d=>d.value.value==="use server"))inlineActions.set(id,node);
+      }
       if (node.type === "FunctionDeclaration" && node.id) {
         const binding:Binding = { value:{id} };
         bind(scope,node.id.name,binding);
@@ -273,6 +284,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     if (node.type === "AssignmentExpression" && unwrap(node.left).type === "Identifier")
       data.assignment(unwrap(node.left) as t.Identifier, node.right, scope, caller, node, node.operator);
     if (node.type === "ReturnStatement" && node.argument) data.returned(node.argument, scope, caller, node);
+    if(node.type==="JSXOpeningElement" && node.name.type==="JSXIdentifier" && ["form","button","input"].includes(node.name.name))forms.push({node,scope,caller});
     if(node.type==="JSXOpeningElement" && (node.name.type==="JSXMemberExpression" ||
         node.name.type==="JSXIdentifier" && /^[A-Z_$]/.test(node.name.name))) renders.push({caller,node,scope});
     if (node.type === "JSXAttribute" && parent?.type === "JSXOpeningElement" &&
@@ -560,6 +572,49 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
         label: "event handler",
       }]);
     }
+    for(const {node,scope,caller} of forms){
+      const attrs=new Map(node.attributes.flatMap(a=>a.type==="JSXAttribute" && a.name.type==="JSXIdentifier"?[[a.name.name,a] as const]:[]));
+      const attr=attrs.get(node.name.type==="JSXIdentifier"&&node.name.name==="form"?"action":"formAction");
+      if(!attr)continue;
+      const v=attr.value?.type==="JSXExpressionContainer"?attr.value.expression:attr.value;
+      if(!v)continue;
+      const url=safeApiPattern(literal(v));
+      if(url){
+        const method=literal((attrs.get("method")??attrs.get("formMethod"))?.value)?.toUpperCase()??"GET";
+        if(method==="GET"||method==="POST")webSteps.push({owner:caller,path,line:lineOf(attr),method,url,form:true});
+      }else{
+        const target=reference(v,scope);
+        if(target)addEntry("jsx","Form action",attr,[{target,label:"submit"}]);
+      }
+    }
+    for(const {caller,node,scope} of pending){
+      if(node.callee.type==="Identifier"&&node.callee.name==="fetch"&&!lookup(scope,"fetch")){
+        const url=safeApiPattern(literal(node.arguments[0]));
+        const options=node.arguments[1];
+        if(!url || options && options.type!=="ObjectExpression")continue;
+        let method:string|undefined="GET";
+        for(const prop of options?.properties??[]){
+          if(prop.type!=="ObjectProperty"||prop.computed)method=undefined;
+          else if(propertyName(prop.key,false)==="method")method=literal(prop.value)?.toUpperCase();
+        }
+        if(method && HTTP_METHODS.includes(method as HttpMethod))webSteps.push({owner:caller,path,line:lineOf(node),method,url});
+      }
+      if(node.callee.type!=="MemberExpression"||node.callee.computed)continue;
+      const op=access(node.callee);
+      if(!op||!["create","createMany","findFirst","findUnique","findMany","findOne","findById","update","updateMany","delete","deleteMany","upsert","insert","select","query","execute","save"].includes(op))continue;
+      const object=node.callee.object;
+      const root=object.type==="MemberExpression"?object.object:object;
+      if(root.type!=="Identifier")continue;
+      const binding=lookup(scope,root.name);
+      if(!binding||binding.written)continue;
+      const imported=binding.value && "source" in binding.value?binding.value.source:"";
+      const init=binding.alias?.node;
+      const factory=init?.type==="NewExpression"?reference(init.callee,scope):undefined;
+      const prisma=factory && "source" in factory && factory.source==="@prisma/client" && factory.name==="PrismaClient";
+      if(!prisma && !/(^|[/.-])(db|database|prisma|models?|mongoose|drizzle|postgres|pg|mysql2)([/.-]|$)/i.test(imported))continue;
+      const model=object.type==="MemberExpression"?access(object):undefined;
+      webSteps.push({owner:caller,path,line:lineOf(node),method:op,database:[root.name,model,op].filter(Boolean).join(".")});
+    }
     const events = new Set(["onClick", "onSubmit", "onChange", "onInput", "onReset", "onKeyDown", "onKeyUp",
       "onPointerDown", "onPointerUp", "onFocus", "onBlur", "onDoubleClick", "onDragStart", "onDrop"]);
     for (const { node, scope } of jsxHandlers) {
@@ -622,6 +677,16 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
             statement, [{ target, label: "exported entry" }]);
         }
       }
+    }
+  }
+  if(!unsafe){
+    const actions=new Set(inlineActions.keys());
+    if(serverModule)for(const item of exports)if(item.target && "id" in item.target && asyncIds.has(item.target.id))actions.add(item.target.id);
+    for(const fn of functions)if(actions.has(fn.id)){
+      fn.serverAction=true;
+      const entry=entries.find(e=>e.kind==="export"&&e.targets.some(t=>t.target&&"id" in t.target&&t.target.id===fn.id));
+      if(entry)entry.label="Server action "+fn.name;
+      else addEntry("jsx","Server action "+fn.name,inlineActions.get(fn.id)!,[{target:{id:fn.id},label:"server action"}]);
     }
   }
   const referenced = new Set(reads.map(r=>lookup(r.scope,r.name)));
@@ -688,7 +753,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     }
     return target?[{caller,target,line:lineOf(node),column:(node.loc?.start.column??0)+1,render:true}]:[];
   });
-  return { functions, exports, stars, entries, api, deadCode, dependencyFacts, securityFacts, securityRedactions:security.redactions, data: data.finish(unsafe, stars), calls: [...renderCalls,...pending.map(({ caller, node, scope }) =>
+  return { webSteps, functions, exports, stars, entries, api, deadCode, dependencyFacts, securityFacts, securityRedactions:security.redactions, data: data.finish(unsafe, stars), calls: [...renderCalls,...pending.map(({ caller, node, scope }) =>
     ({ caller, target: reference(node.callee, scope), line: lineOf(node), column: (node.loc?.start.column ?? 0) + 1 }))] };
 }
 

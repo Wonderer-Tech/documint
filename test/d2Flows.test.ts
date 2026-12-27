@@ -117,13 +117,16 @@ test("stalled workers restart once and fail explicitly without substitute geomet
   assert.equal(disposed, 2);
 });
 
-test("packaged D2 runs real WASM without dynamic JavaScript evaluation", async () => {
-  const {execFileSync}=await import("node:child_process");
-  const output=execFileSync(process.execPath,["--disallow-code-generation-from-strings","-e",`
-    const {D2}=require("./dist/d2/dist/node-cjs");
-    const engine=new D2();
-    engine.compile("a -> b").then(({diagram})=>console.log(diagram.shapes.length,diagram.connections.length))
-      .finally(()=>engine.dispose());
-  `],{encoding:"utf8",timeout:15000});
-  assert.equal(output.trim(),"2 1");
+test("packaged D2 process compiles real WASM despite invalid inherited debug preload", async () => {
+  const {startD2}=await import("../src/services/d2Process");
+  const previous=process.env.NODE_OPTIONS;
+  process.env.NODE_OPTIONS="--require=/missing-debug-preload.cjs";
+  const engine=startD2("dist/d2/d2-process.cjs");
+  if(previous===undefined)delete process.env.NODE_OPTIONS;
+  else process.env.NODE_OPTIONS=previous;
+  try {
+    const {diagram}=await engine.compile("a -> b");
+    assert.equal(diagram.shapes.length,2);
+    assert.equal(diagram.connections?.length,1);
+  } finally {await engine.dispose();}
 });

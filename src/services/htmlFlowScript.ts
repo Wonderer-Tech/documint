@@ -29,7 +29,7 @@ export const flowScript = String.raw`
     return el;
   };
   const related = new Map(), callFocus = new Map(), dataPages = new Map(), functionCharts = new Map();
-  for (const group of ['Execution','Calls','Data flow','Feature journey','Structure','Imports','Symbols']) {
+  for (const group of ['Execution','Calls','Data flow','Feature journey','React hierarchy','Server actions','Form workflow','Structure','Imports','Symbols']) {
     charts.forEach((chart,i) => {
       if (chart.group !== group) return;
       if (group === 'Calls' && !callFocus.has(chart.nodes[0].callId)) callFocus.set(chart.nodes[0].callId, i);
@@ -42,7 +42,7 @@ export const flowScript = String.raw`
         const map = functionCharts.get(chart.functionId);
         if (!map.has(group)) map.set(group, i);
       }
-      const paths = group === 'Calls' || group === 'Data flow' || group === 'Feature journey' || group === 'Security' ? new Set(chart.nodes.map(node => node.path)) : [chart.nodes[0].path];
+      const paths = group === 'Calls' || group === 'Data flow' || ['Feature journey','React hierarchy','Form workflow','Server actions','Security'].includes(group) ? new Set(chart.nodes.map(node => node.path)) : [chart.nodes[0].path];
       for (const path of paths) {
         if (!related.has(path)) related.set(path, []);
         related.get(path).push(i);
@@ -90,7 +90,7 @@ export const flowScript = String.raw`
     lines?.forEach(line => line.classList.remove('travel'));
     get('play').textContent = 'Play';
   }
-  function directedWalk() { return chart.group === 'Execution' || chart.group === 'Feature journey' || chart.group === 'Change impact'; }
+  function directedWalk() { return ['React hierarchy','Server actions','Form workflow'].includes(chart.group) || chart.group === 'Execution' || chart.group === 'Feature journey' || chart.group === 'Change impact'; }
   function outgoing() {
     return chart.edges.filter(edge => edge.from === current);
   }
@@ -155,7 +155,7 @@ export const flowScript = String.raw`
         }
         if (option.callSites.length > 5) choices.append('+' + (option.callSites.length - 5) + ' more call sites');
       }
-    } else if (chart.group === 'Feature journey') {
+    } else if (['Feature journey','React hierarchy','Server actions','Form workflow'].includes(chart.group)) {
       for (const option of edges) {
         const peer = chart.nodes[option.to];
         const button = document.createElement('button');
@@ -252,7 +252,7 @@ export const flowScript = String.raw`
     }
     get('prev').disabled = !history.length;
     get('next').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || chart.group === 'Database ER' || (chart.group === 'Security' || chart.group === 'Coverage' || chart.group === 'Architecture comparison') ? true : directedWalk() ? edges.length !== 1 : current === nodes.length - 1;
-    get('play').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || chart.group === 'Database ER' || (chart.group === 'Security' || chart.group === 'Coverage' || chart.group === 'Architecture comparison') || nodes.length === 1 || (chart.group === 'Execution' && edges.length > 1) || ((chart.group === 'Feature journey' || chart.group === 'Change impact') && edges.length !== 1);
+    get('play').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || chart.group === 'Database ER' || (chart.group === 'Security' || chart.group === 'Coverage' || chart.group === 'Architecture comparison') || nodes.length === 1 || (chart.group === 'Execution' && edges.length > 1) || (directedWalk() && chart.group !== 'Execution' && edges.length !== 1);
   }
   function step(edge) {
     const edges = outgoing();
@@ -347,6 +347,7 @@ export const flowScript = String.raw`
     } else layout = layouts[chart.layout];
     scene.replaceChildren();
     get('mode').textContent = chart.group === 'Change impact' ? 'Static impact / shortest-path preview · dependency → dependent' : chart.group === 'Execution' ? 'D2  /  Possible path · static analysis' :
+      ['React hierarchy','Server actions','Form workflow'].includes(chart.group) ? 'D2 / '+chart.group+' · static evidence' :
       chart.group === 'Feature journey' ? 'D2  /  Possible feature reachability · not runtime order' :
       chart.group === 'Data flow' ? 'D2  /  Possible value dependencies · not execution order' :
       chart.group === 'Architecture comparison' ? 'D2  /  '+(chart.comparisonSide === 'before' ? 'Baseline' : 'Target')+' snapshot · resolved module imports, not runtime order' :
@@ -393,13 +394,29 @@ export const flowScript = String.raw`
     });
     reset();
   }
-  function populate(index) {
+  const category=get('category');
+  for (const group of new Set(charts.map(c=>c.group))) category.append(new Option(group,group));
+  category.onchange=()=>{journeyReturn=undefined;populate(-1);};
+  let diagramPage=0;
+  function populate(index,requested=0) {
     const term = search.value.toLowerCase().trim();
     const groups = new Map();
     picker.replaceChildren();
+    if(index>=0 && category.value!==charts[index]?.group)category.value='';
+    const matches=[];
     charts.forEach((c,i) => {
+      if (category.value && c.group!==category.value)return;
       if (!(c.group+' '+c.title).toLowerCase().includes(term) &&
           !c.nodes.some(n => (n.path+' '+n.label).toLowerCase().includes(term))) return;
+      matches.push(i);
+    });
+    const size=100, pages=Math.ceil(matches.length/size);
+    diagramPage=Math.max(0,Math.min(pages-1,index>=0?Math.floor(matches.indexOf(index)/size):requested));
+    get('page').textContent=pages?(diagramPage+1)+' / '+pages+' · '+matches.length+' diagrams':'0 diagrams';
+    get('page-prev').disabled=diagramPage===0;
+    get('page-next').disabled=diagramPage+1>=pages;
+    matches.slice(diagramPage*size,(diagramPage+1)*size).forEach(i=>{
+      const c=charts[i];
       if (!groups.has(c.group)) {
         const group = document.createElement('optgroup');
         group.label = c.group; groups.set(c.group,group); picker.append(group);
@@ -409,7 +426,7 @@ export const flowScript = String.raw`
     picker.disabled = !groups.size;
     root.querySelectorAll('.df-stage,.df-controls,.df-info').forEach(el => el.hidden = !groups.size);
     if (!groups.size) { get('impact-panel').hidden = true; pause(); picker.append(new Option('No matching diagrams')); return; }
-    if (index >= 0) picker.value = String(index);
+    picker.value = String(index >= 0 && matches.includes(index) ? index : matches[diagramPage*size]);
     draw();
   }
   document.addEventListener('documint:api-flow',event=>{
@@ -419,6 +436,8 @@ export const flowScript = String.raw`
     search.value='';populate(index);
     root.scrollIntoView({block:'start'});picker.focus({preventScroll:true});
   });
+  get('page-prev').onclick=()=>{journeyReturn=undefined;populate(-1,diagramPage-1);};
+  get('page-next').onclick=()=>{journeyReturn=undefined;populate(-1,diagramPage+1);};
   picker.onchange = () => { journeyReturn = undefined; draw(); };
   search.oninput = () => { journeyReturn = undefined; populate(-1); };
   for (const [path, id] of headings) {

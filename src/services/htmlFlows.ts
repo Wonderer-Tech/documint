@@ -7,7 +7,12 @@ export function flowFragments(report: FlowReport | undefined, nonce: string) {
     markup: report?.partial ? "<p>Flow layout unavailable. Explore the source map below.</p>" : "",
   };
   const { api: _api, database: _database, history: _history, complexity: _complexity, deadCode: _deadCode, cycles: _cycles, security: _security, coverage: _coverage, architectureComparison: _architectureComparison, codeSearch: _codeSearch, ...flowData } = report;
-  const data = JSON.stringify(flowData).replace(/</g, "\\u003c");
+  const ids=new Map<string,string>();
+  const data = JSON.stringify(flowData,(key,value)=>{
+    if(key!=="dataId"||typeof value!=="string")return value;
+    if(!ids.has(value))ids.set(value,"d"+ids.size);
+    return ids.get(value);
+  }).replace(/</g, "\\u003c");
   return {
     toc: '<ul><li><a class="toc-link level-1" href="#dm-flows"><span class="toc-text">Flow explorer</span></a></li></ul>',
     styles,
@@ -15,7 +20,11 @@ export function flowFragments(report: FlowReport | undefined, nonce: string) {
       <div class="df-row df-head">
         <strong>Flow explorer</strong>
         <input type="search" aria-label="Find a diagram" placeholder="Find file or function…">
+        <select data-df="category" aria-label="Diagram category"><option value="">All diagrams</option></select>
         <select aria-label="Diagram" data-df="picker"></select>
+        <button data-df="page-prev" aria-label="Previous diagram page">‹</button>
+        <span data-df="page" aria-live="polite"></span>
+        <button data-df="page-next" aria-label="Next diagram page">›</button>
       </div>
       <div class="df-stage">
         <svg role="group" aria-label="Interactive source diagram" data-df="canvas">

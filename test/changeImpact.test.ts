@@ -69,9 +69,9 @@ test("offline impact controls execute the serialized engine and navigate complet
   const { flowScript } = await import("../src/services/htmlFlowScript");
   class Element {
     children: (Element|string)[] = [];
-    private selection = "";
+    private selection: string | undefined;
     get value(): string {
-      if (this.selection) return this.selection;
+      if (this.selection !== undefined) return this.selection;
       for (const item of this.children) if (typeof item !== "string" && item.value) return item.value;
       return "";
     }
@@ -107,12 +107,26 @@ test("offline impact controls execute the serialized engine and navigate complet
   const root = { querySelector(selector: string) {
     return selector === "input" ? get("search") : get(selector.match(/data-df="([^"]+)"/)![1]);
   }, querySelectorAll() { return []; } };
-  const data = { textContent: JSON.stringify({charts:[],layouts:[],impact:index}) };
+  const charts=Array.from({length:205},(_,i)=>({group:"Feature journey",title:"Journey "+i,
+    layout:0,nodes:[{label:"Journey "+i,path:"src/core.ts",line:1,kind:"start"}],edges:[]}));
+  const data = { textContent: JSON.stringify({charts,layouts:[{positions:[{x:0,y:0}],routes:[]}],impact:index}) };
   const document = { getElementById(id: string) { return id === "dm-flows" ? root : data; },
     querySelectorAll() { return []; }, createElement() { return new Element(); },
     createElementNS() { return new Element(); }, addEventListener() {} };
   class Option extends Element { constructor(text: string,value: string) { super(); this.textContent=text; this.value=value; } }
   runInNewContext(flowScript, { document, Option, ResizeObserver: class { observe() {} }, setTimeout, clearTimeout });
+  get("category").value = "Feature journey";
+  get("category").onchange!();
+  get("search").value = "Feature journey";
+  get("search").oninput!();
+  assert.match(get("page").textContent,/1 \/ 3/);
+  get("page-next").onclick!();
+  get("page-next").onclick!();
+  assert.equal(get("detail").textContent,"Journey 200");
+  assert.equal(get("page-next").disabled,true);
+  get("page-prev").onclick!();
+  assert.equal(get("detail").textContent,"Journey 100");
+  get("category").value="";
   get("search").value = "Change impact Function · work · src/core.ts";
   get("search").oninput!();
   // The mock select has no native optgroup selection semantics; select its exact option.

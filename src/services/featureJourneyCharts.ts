@@ -2,7 +2,7 @@ import type { CallGraph, JourneyEntry } from "../analyzer/jsCallGraph";
 import type { Flow, FlowNode, FlowEdge } from "../analyzer/sourceFlows";
 import { normalizeProjectPath } from "./structuralModule";
 
-export const MAX_JOURNEYS = 160;
+
 const MAX_NODES = 24;
 const MAX_EDGES = 36;
 const priority: Record<JourneyEntry["kind"], number> = { route: 0, jsx: 1, dom: 1, module: 2, export: 3 };
@@ -20,7 +20,7 @@ export function* featureJourneyCharts(graph: CallGraph): Generator<Flow & { grou
   }
   const entries = [...graph.entries].sort((a, b) => priority[a.kind] - priority[b.kind] ||
     a.path.localeCompare(b.path) || a.line - b.line || a.column - b.column || a.id.localeCompare(b.id));
-  for (const entry of entries.slice(0, MAX_JOURNEYS)) {
+  for (const entry of entries) {
     const nodes: FlowNode[] = [{
       label: entry.label, path: normalizeProjectPath(entry.path), line: entry.line, kind: "start",
       journeyUnresolved: entry.unresolved,

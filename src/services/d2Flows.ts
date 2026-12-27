@@ -9,13 +9,14 @@ import { buildDatabaseEr, databaseErCharts, type DatabaseEr } from "./databaseEr
 import { buildApiExplorer, type ApiExplorer } from "./apiExplorer";
 import type { IncrementalDocumentation } from "./incrementalDocumentation";
 import { buildImpactIndex, type ImpactIndex } from "./changeImpact";
-import { featureJourneyCharts, MAX_JOURNEYS } from "./featureJourneyCharts";
+import { frameworkCharts } from "./frameworkCharts";
+import { featureJourneyCharts } from "./featureJourneyCharts";
 import { dataFlowCharts } from "./dataFlowCharts";
 import { callGraphCharts } from "./callGraphCharts";
 import { buildCircularDependencyReport, circularDependencyCharts, type CycleReport } from "./circularDependencyReport";
 import { analyzeLanguageFlows } from "../analyzer/languageFlows";
 import type { WorkspaceFile } from "../types";
-import { createRequire } from "node:module";
+import {startD2} from "./d2Process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { D2 } from "@d2lang/d2";
@@ -153,10 +154,7 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
     const current = engine;
     engine = undefined;
     if (!current) return;
-    // D2.dispose itself waits for ready, which may never settle during startup.
-    const worker = (current as {worker?: {terminate?: () => Promise<number>}}).worker;
-    try { await bounded(current.dispose(), 500); }
-    catch { try { void worker?.terminate?.().catch(() => {}); } catch {} }
+    await bounded(current.dispose(),500).catch(()=>{});
   };
   try {
     const stage = (message: string) => onProgress?.({ stage: "analysis", message });
@@ -179,13 +177,13 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
     if (cancelled()) return { ...report, partial: true };
     stage("Comparing Git architecture snapshots...");
     report.architectureComparison=buildArchitectureReport(architecture,cancelled);
-    const omitted = Math.max(0, (analysis.project.callGraph?.entries.length ?? 0) - MAX_JOURNEYS);
-    if (omitted) report.journeyOmitted = omitted;
+
     function* charts() {
       yield* circularDependencyCharts(report.cycles!);
       yield* securityCharts(report.security!);
       yield* coverageCharts(report.coverage!);
       yield* architectureComparisonCharts(report.architectureComparison);
+      yield* frameworkCharts(analysis.project,api);
       yield* projectCharts(analysis.project);
       yield* databaseErCharts(report.database!);
     }
@@ -220,10 +218,8 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
               if (!engine) {
                 if (options) engine = options.create();
                 else {
-                  const bundled = join(__dirname, "d2/dist/node-cjs/index.js");
-                  const runtime: typeof import("@d2lang/d2") = createRequire(__filename)(
-                    existsSync(bundled) ? bundled : "@d2lang/d2");
-                  engine = new runtime.D2();
+                  const bundled=join(__dirname,"d2/d2-process.cjs");
+                  engine=startD2(existsSync(bundled)?bundled:join(__dirname,"../dist/d2/d2-process.cjs"));
                 }
               }
               geometry = await bounded(compileLayout(engine, source, chart), options?.timeoutMs ?? 10000, cancelled);
@@ -235,7 +231,7 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
               const message = `D2 layout ${completed}/${inventory.length} (${chart.group}): ${reason}`;
               if (attempt) throw new D2LayoutError(message);
               onProgress?.({stage:"layouts",completed:completed-1,total:inventory.length,compiled,reused,
-                message:message + ". Restarting D2 worker..."});
+                message:message + ". Restarting D2 process..."});
             }
           }
           if (!geometry) { report.partial=true; break; }

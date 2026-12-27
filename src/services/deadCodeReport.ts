@@ -10,6 +10,7 @@ export function buildDeadCodeReport(project:ProjectAnalysis):DeadCodeReport{
   const normalize=(s:string)=>s.replace(/\\/g,"/");
   const paths=new Set(project.files.map(f=>normalize(f.path)));
   const parsed=new Set(project.files.filter(f=>f.deadCode?.exports).map(f=>normalize(f.path)));
+  const actions=new Set(project.callGraph?.functions.filter(f=>f.serverAction).map(f=>f.id));
   const usage=new Map<string,Set<string>>();
   const all=new Set<string>();
   // Dynamic module loaders have unknown targets. Suppress export candidates
@@ -31,6 +32,11 @@ export function buildDeadCodeReport(project:ProjectAnalysis):DeadCodeReport{
       for(const e of facts.exports??[]){
         if(/^(?:src\/)?app\/(?:.*\/)?route\.[jt]sx?$/.test(path) && /^(GET|POST|HEAD|PUT|PATCH|DELETE|OPTIONS)$/.test(e.name))continue;
         if(/^(?:src\/)?app\/(?:.*\/)?(page|layout|loading|error|not-found|template)\.[jt]sx?$/.test(path)&&e.name==="default")continue;
+        const app=/(^|\/)app\/(?:.*\/)?(?:page|layout|route|template|default|loading|error|global-error|not-found|sitemap|robots|manifest|icon|opengraph-image|twitter-image)\.[jt]sx?$/.test(path);
+        if(app && /^(default|generateMetadata|metadata|generateViewport|viewport|generateStaticParams|dynamic|dynamicParams|revalidate|fetchCache|runtime|preferredRegion|maxDuration|experimental_ppr)$/.test(e.name))continue;
+        if(/^(src\/)?pages\/.*\.[jt]sx?$/.test(path)&&/^(default|getServerSideProps|getStaticProps|getStaticPaths|config|getInitialProps|reportWebVitals)$/.test(e.name))continue;
+        if(/^(src\/)?(middleware|proxy|instrumentation)\.[jt]s$/.test(path)&&/^(default|middleware|proxy|config|register|onRequestError)$/.test(e.name))continue;
+        if(f.callFacts?.exports.some(x=>x.name===e.name&&x.target&&"id" in x.target&&actions.has(x.target.id)))continue;
         if(usage.get(path)?.has(e.name))continue;
         sites.push({...e,kind:"unobserved-export",reason:"No matching static import or re-export found in the scanned selection. Public APIs, framework conventions and external consumers may use this export."});
       }

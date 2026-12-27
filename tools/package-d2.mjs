@@ -1,7 +1,7 @@
-// The Node D2 worker resolves its WASM files relative to its own directory.
+// The isolated D2 process resolves its WASM files relative to its own directory.
 import { cpSync, mkdirSync } from "node:fs";
 mkdirSync("dist/d2", { recursive: true });
-for (const item of ["dist/node-cjs", "dist/wasm", "LICENSE.txt", "THIRD_PARTY_NOTICES.txt"]) {
+for (const item of ["dist/wasm", "LICENSE.txt", "THIRD_PARTY_NOTICES.txt"]) {
   cpSync("node_modules/@d2lang/d2/" + item, "dist/d2/" + item, { recursive: true });
 }
 
@@ -28,14 +28,4 @@ for (const lang of ["bash", "graphql", "html", "json", "prisma", "scala", "scss"
   cpSync(dir + "/LICENSE", parsers + "/LICENSE-" + lang);
 }
 
-// The pinned Node worker evaluates the Go bootstrap with Function(source).
-// Load the same bundled bootstrap as a CommonJS module instead, including
-// when the host disables dynamic JS.
-import { readFileSync, writeFileSync } from "node:fs";
-function adaptRuntime(file, pattern, replacement) {
-  const path = "dist/d2/dist/node-cjs/" + file;
-  const source = readFileSync(path, "utf8");
-  if (!pattern.test(source)) throw Error("Review D2 runtime adapter after dependency upgrade: " + file);
-  writeFileSync(path, source.replace(pattern, replacement));
-}
-adaptRuntime("worker.js", /Function\(\w+\)\.call\(globalThis\)/, '(globalThis.crypto ??= require("node:crypto").webcrypto, require("../wasm/wasm_exec.js"))');
+cpSync("tools/d2-process.cjs","dist/d2/d2-process.cjs");

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SourceAnalyzer } from "../src/analyzer/sourceAnalyzer";
-import { featureJourneyCharts, MAX_JOURNEYS } from "../src/services/featureJourneyCharts";
+import { featureJourneyCharts } from "../src/services/featureJourneyCharts";
 import { buildFlowReport } from "../src/services/d2Flows";
 import { flowFragments } from "../src/services/htmlFlows";
 
@@ -90,12 +90,12 @@ test("feature journeys keep recursive edges, never connect sibling calls in exec
   assert.match(journey.title, /bounded preview/);
 });
 
-test("journey count limit prioritizes registrations and keeps deterministic results", () => {
-  const source = Array.from({ length: MAX_JOURNEYS + 5 }, (_, i) => "export function f" + i + "() {}").join("\n");
+test("all journey entries survive beyond the old limit in deterministic order", () => {
+  const source = Array.from({ length: 160 + 5 }, (_, i) => "export function f" + i + "() {}").join("\n");
   const project = analyze({ "many.ts": source, "route.ts": 'import express from "express"; const app = express(); app.get("/x", () => {});' });
   const charts = [...featureJourneyCharts(project.callGraph!)];
-  assert.equal(project.callGraph!.entries.length, MAX_JOURNEYS + 6);
-  assert.equal(charts.length, MAX_JOURNEYS);
+  assert.equal(project.callGraph!.entries.length, 160 + 6);
+  assert.equal(charts.length, 160 + 6);
   assert.ok(charts[0].title.startsWith("Express GET"));
   assert.deepEqual(charts, [...featureJourneyCharts(project.callGraph!)]);
   const html = flowFragments({ charts: [{ ...charts[0], layout: 0 }], layouts: [], partial: false, journeyOmitted: 6 }, "test");
@@ -129,4 +129,33 @@ test("DOM event candidates use lexical evidence for direct globals and immutable
   const entries = project.callGraph!.entries.filter(e => e.kind === "dom");
   assert.ok(entries.every(e => e.path === "web.ts"));
   assert.doesNotMatch(JSON.stringify(entries), /private-selector/);
+});
+
+test("framework diagrams connect form submissions to matched Next handlers, actions and storage",async()=>{
+ const p=analyze({
+ "src/app/page.tsx":'import {save} from "../actions"; import Card from "../Card"; export function generateMetadata(){return {}} export function unused(){} export default function Page(){async function submit(){await fetch("/api/items",{method:"POST"})} return <Card><form onSubmit={submit}/><form action={save}/></Card>}',
+ "src/Card.tsx":'export default function Card(){return <section/>}',
+ "src/actions.ts":'"use server"; import {db} from "./db"; export async function save(){return db.item.create({})} export function sync(){}',
+ "src/app/api/items/route.ts":'import {db} from "../../../db"; export async function POST(){return db.item.create({})}',
+ "src/db.ts":"export const db=makeDb()",
+ "src/inline.tsx":'function Widget(){async function send(){"use server";return 1} return <form action={send}/>}'
+ });
+ const r=await buildFlowReport(p);
+ assert.equal(r.partial,false);
+ const charts=(name:string)=>r.charts.filter(c=>c.group===name);
+ assert.equal(charts("Server actions").length,2);
+ assert.equal(charts("React hierarchy")[0].nodes[1].label,"Card");
+ const forms=charts("Form workflow");
+ assert.equal(forms.length,3);
+ assert.deepEqual(forms.find(c=>c.title.startsWith("JSX onSubmit"))?.nodes.map(n=>n.label),
+ ["JSX onSubmit","submit","POST /api/items","POST","DB candidate · db.item.create"]);
+ assert.ok(forms.some(c=>c.nodes.some(n=>n.label==="Server action · save")));
+ const sites=r.deadCode!.files.find(f=>f.path==="src/app/page.tsx")!.sites;
+ assert.ok(!sites.some(s=>s.name==="generateMetadata"));
+ assert.ok(sites.some(s=>s.name==="unused"));
+});
+
+test("dynamic requests, shadowed fetch and unrelated methods do not create storage or endpoint matches",()=>{
+ const p=analyze({"a.ts":'function send(fetch:any, db:any){fetch("/api/items");db.create({})} function other(url:string){fetch(url)}'});
+ assert.deepEqual(p.files[0].callFacts!.webSteps,[]);
 });
