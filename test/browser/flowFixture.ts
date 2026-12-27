@@ -37,5 +37,20 @@ export function retry() {
     ]};
   const report = buildLocalDocumentationDocument("Form submission", files, project, { flows });
   writeFileSync("test-results/flows.html", report.html);
+  const framework = Object.entries({
+ "src/app/page.tsx":'import {save} from "../actions"; import Card from "../Card"; export function generateMetadata(){return {}} export function unused(){} export default function Page(){async function submit(){await fetch("/api/items",{method:"POST"})} return <Card><form onSubmit={submit}/><form action={save}/></Card>}',
+ "src/Card.tsx":'export default function Card(){return <section/>}',
+ "src/actions.ts":'"use server"; import {db} from "./db"; export async function save(){return db.item.create({})} export function sync(){}',
+ "src/app/api/items/route.ts":'import {db} from "../../../db"; export async function POST(){return db.item.create({})}',
+ "src/db.ts":"export const db=makeDb()",
+ "src/inline.tsx":'function Widget(){async function send(){"use server";return 1} return <form action={send}/>}'
+ }).map(([path, content]) => ({ path, content, language: "typescript" }));
+  for (let batch = 0; batch < 3; batch++) framework.push({ path: `src/helpers${batch}.ts`, language: "typescript",
+    content: Array.from({length: 70}, (_, i) => `export function helper${batch * 70 + i}(){return ${i}}`).join("\n") });
+  const app = new SourceAnalyzer().analyzeProject(framework);
+  const diagrams = await buildFlowReport(app, () => false, framework);
+  if (diagrams.partial) throw new Error("Incomplete framework diagrams");
+  writeFileSync("test-results/framework.html",
+    buildLocalDocumentationDocument("Framework", framework, app, {flows: diagrams}).html);
 }
 void generate();

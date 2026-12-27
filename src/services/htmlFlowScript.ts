@@ -410,6 +410,11 @@ export const flowScript = String.raw`
           !c.nodes.some(n => (n.path+' '+n.label).toLowerCase().includes(term))) return;
       matches.push(i);
     });
+    if(term){
+      const rank=i=>charts[i].group==="Execution" && charts[i].nodes[0]?.label.toLowerCase()===term?0:
+        charts[i].title.toLowerCase().startsWith(term)?1:2;
+      matches.sort((a,b)=>rank(a)-rank(b));
+    }
     const size=100, pages=Math.ceil(matches.length/size);
     diagramPage=Math.max(0,Math.min(pages-1,index>=0?Math.floor(matches.indexOf(index)/size):requested));
     get('page').textContent=pages?(diagramPage+1)+' / '+pages+' · '+matches.length+' diagrams':'0 diagrams';

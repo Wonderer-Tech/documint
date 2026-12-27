@@ -92,8 +92,10 @@ with sync_playwright() as playwright:
             tree = page.locator("#dm-mindmap-data").evaluate("e => { const d=JSON.parse(e.textContent); return d.local; }")
             assert nodes.count() == tree["nodeCount"]
             host.locator('[data-mm-action="fit"]').click()
-            canvas_bounds = host.locator(".dm-mm-canvas").bounding_box()
-            graph_bounds = host.locator(".dm-mm-world").bounding_box()
+            # Capture both rectangles in the same frame during smooth scrolling.
+            canvas_bounds, graph_bounds = host.evaluate("""el =>
+                ['.dm-mm-canvas', '.dm-mm-world'].map(selector =>
+                    el.querySelector(selector).getBoundingClientRect().toJSON())""")
             assert graph_bounds["x"] >= canvas_bounds["x"] - 1
             assert graph_bounds["y"] >= canvas_bounds["y"] - 1
             assert graph_bounds["x"] + graph_bounds["width"] <= canvas_bounds["x"] + canvas_bounds["width"] + 1
