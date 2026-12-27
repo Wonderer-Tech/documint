@@ -97,3 +97,25 @@ test("warm D2 and non-JS language flow geometry is reused while chart content eq
   assert.equal(warm.stats.flowsParsed, 0);
   assert.equal(warm.stats.flowsReused, 1);
 });
+
+test("large projects retain more than 2048 previously compiled layouts in a bounded cache", () => {
+  const cache = new IncrementalDocumentation();
+  const geometry = { positions: [{x:1,y:2}], routes: [] };
+  for (let n = 0; n < 4000; n++) cache.setLayout("layout-" + n, geometry);
+  const warm = IncrementalDocumentation.deserialize(cache.serialize());
+  for (let n = 0; n < 4000; n++) assert.deepEqual(warm.getLayout("layout-" + n,1,0),geometry);
+  assert.equal(warm.stats.layoutsReused,4000);
+});
+
+test("large repetitive cache payloads are stored compactly and preserve source and layout facts", () => {
+  const cache = new IncrementalDocumentation();
+  const geometry = { positions: Array.from({length:100},(_,i)=>({x:i,y:2*i})), routes: [] };
+  for (let n = 0; n < 3000; n++) cache.setLayout("large-layout-" + n, geometry);
+  verify(cache, initial);
+  const serialized = cache.serialize()!;
+  assert.ok(Buffer.byteLength(serialized) < 1024 * 1024);
+  const warm = IncrementalDocumentation.deserialize(serialized);
+  verify(warm, initial);
+  assert.equal(warm.stats.reused,3);
+  assert.deepEqual(warm.getLayout("large-layout-0",100,0),geometry);
+});

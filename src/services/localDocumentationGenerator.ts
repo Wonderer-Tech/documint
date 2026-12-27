@@ -146,12 +146,26 @@ export class LocalDocumentationGenerator {
       message: "Building local project, API, and dependency documentation...",
     });
 
+    this.report({
+      phase: "formatting", currentFile: "", totalFiles: files.length, processedFiles: files.length,
+      percentage: 66, message: "Reading Git architecture snapshots...",
+    });
     const architecture = outputFormat === "markdown" ? undefined : await readArchitectureInputs(workspaceFolder,selection,this.cancellationToken);
     this.throwIfCancelled("format");
     const flows = outputFormat === "markdown" ? undefined :
-      await buildFlowReport(project, () => !!this.cancellationToken?.isCancellationRequested, files, incremental, coverage, architecture);
+      await buildFlowReport(project, () => !!this.cancellationToken?.isCancellationRequested, files, incremental, coverage, architecture, progress => {
+        const percentage = progress.stage === "layouts"
+          ? 70 + 10 * (progress.total ? progress.completed / progress.total : 1)
+          : 68;
+        this.report({ phase: "formatting", currentFile: "", totalFiles: files.length,
+          processedFiles: files.length, percentage, message: progress.message });
+      });
     if (flows && history) flows.history = history;
     this.throwIfCancelled("format");
+    this.report({
+      phase: "formatting", currentFile: "", totalFiles: files.length, processedFiles: files.length,
+      percentage: 81, message: "Rendering documentation and interactive visuals...",
+    });
     const document = buildLocalDocumentationDocument(
       workspaceFolder.name,
       files,

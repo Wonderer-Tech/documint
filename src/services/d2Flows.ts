@@ -126,22 +126,34 @@ async function compileLayout(engine: D2, source: string, flow: Flow): Promise<La
   return { positions, routes };
 }
 
-export async function buildFlowReport(project: ProjectAnalysis, cancelled = () => false, files: WorkspaceFile[] = [], incremental?: IncrementalDocumentation, coverage?:CoverageInputs,architecture?:ArchitectureInputs): Promise<FlowReport> {
+export type FlowBuildProgress =
+  | { stage: "analysis"; message: string }
+  | { stage: "layouts"; completed: number; total: number; compiled: number; reused: number; message: string };
+
+export async function buildFlowReport(project: ProjectAnalysis, cancelled = () => false, files: WorkspaceFile[] = [], incremental?: IncrementalDocumentation, coverage?:CoverageInputs,architecture?:ArchitectureInputs, onProgress?: (progress: FlowBuildProgress) => void): Promise<FlowReport> {
   const report: FlowReport = { charts: [], layouts: [], partial: false, impact: buildImpactIndex(project) };
   const cache = new Map<string, number>();
   let engine: D2 | undefined;
   try {
+    const stage = (message: string) => onProgress?.({ stage: "analysis", message });
+    stage("Analyzing API endpoints and database relationships...");
     const api = await buildApiExplorer(project, files, cancelled, incremental);
     report.api = api;
     report.database = await buildDatabaseEr(files, cancelled, incremental);
+    if (cancelled()) return { ...report, partial: true };
+    stage("Analyzing function flows and source evidence...");
     const analysis = await analyzeLanguageFlows(project, files, cancelled, incremental);
     report.partial = analysis.partial;
+    if (cancelled()) return { ...report, partial: true };
+    stage("Building code search, complexity, security and coverage reports...");
     report.codeSearch=buildCodeSearchIndex(analysis.project,api,report.database,cancelled);
     report.complexity = buildComplexityReport(analysis.project);
     report.deadCode = buildDeadCodeReport(analysis.project);
     report.cycles = buildCircularDependencyReport(project);
     report.security=buildSecurityReport(analysis.project);
     report.coverage=await buildCoverageReport(analysis.project,files,coverage,cancelled);
+    if (cancelled()) return { ...report, partial: true };
+    stage("Comparing Git architecture snapshots...");
     report.architectureComparison=buildArchitectureReport(architecture,cancelled);
     const omitted = Math.max(0, (analysis.project.callGraph?.entries.length ?? 0) - MAX_JOURNEYS);
     if (omitted) report.journeyOmitted = omitted;
@@ -153,8 +165,25 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
       yield* projectCharts(analysis.project);
       yield* databaseErCharts(report.database!);
     }
-    for (const chart of charts()) {
-      if (cancelled()) break;
+    if (cancelled()) return { ...report, partial: true };
+    stage("Preparing diagram inventory...");
+    const inventory = [...charts()];
+    let completed = 0, compiled = 0, reused = 0, lastProgress = 0;
+    const layoutProgress = (force = false) => {
+      const now = Date.now();
+      if (force || now - lastProgress >= 1000) {
+        lastProgress = now;
+        onProgress?.({ stage: "layouts", completed, total: inventory.length, compiled, reused,
+          message: `Building D2 diagrams: ${completed} / ${inventory.length} (${compiled} compiled, ${reused} reused)...` });
+      }
+    };
+    layoutProgress(true);
+    for (const chart of inventory) {
+      // Cached geometry can otherwise run thousands of iterations without
+      // yielding to the Extension Host or its cancellation event.
+      if (completed && completed % 64 === 0) await new Promise<void>(resolve => setImmediate(resolve));
+      if (cancelled()) { report.partial = true; break; }
+      completed++;
       const source = topology(chart);
       let layout = cache.get(source);
       if (layout === undefined) {
@@ -169,17 +198,22 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
             }
             geometry = await compileLayout(engine, source, chart);
             incremental?.setLayout(source, geometry);
-          }
+            compiled++;
+          } else reused++;
           layout = report.layouts.push(geometry) - 1;
           cache.set(source, layout);
         } catch {
           report.partial = true;
+          layoutProgress();
           if (!report.layouts.length) break;
           continue;
         }
-      }
+      } else reused++;
       report.charts.push({ ...chart, layout });
+      layoutProgress();
     }
+    if (cancelled()) report.partial = true;
+    layoutProgress(true);
   } catch {
     report.partial = true;
   } finally {

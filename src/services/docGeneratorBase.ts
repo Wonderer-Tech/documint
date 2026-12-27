@@ -336,7 +336,13 @@ export class DocGeneratorService {
           const selection = await resolveArchitectureSelection(workspaceFolder,{base:getDocuMintConfiguration(workspaceFolder.uri).get<string>("architectureBaseRef"),head:getDocuMintConfiguration(workspaceFolder.uri).get<string>("architectureTargetRef"),targetPaths:options.targetPaths,targetLanguages:getDocuMintConfiguration(workspaceFolder.uri).get<string[]>("targetLanguages"),excludePatterns:getDocuMintConfiguration(workspaceFolder.uri).get<string[]>("excludePatterns"),coverageReportPaths:getDocuMintConfiguration(workspaceFolder.uri).get<string[]>("coverageReportPaths")},this.cancellationToken);
           const architecture = await readArchitectureInputs(workspaceFolder,selection,this.cancellationToken);
           this.throwIfCancelled("write");
-          const flows = await buildFlowReport(projectAnalysis, () => !!this.cancellationToken?.isCancellationRequested, files, incremental, coverage, architecture);
+          const flows = await buildFlowReport(projectAnalysis, () => !!this.cancellationToken?.isCancellationRequested, files, incremental, coverage, architecture, progress => {
+            const percentage = progress.stage === "layouts"
+              ? 96 + 2 * (progress.total ? progress.completed / progress.total : 1)
+              : 96;
+            this.reportProgress({ phase: "formatting", currentFile: "", totalFiles,
+              processedFiles: totalFiles, percentage, message: progress.message });
+          });
           const history = await readGitHistory(workspaceFolder, options.targetPaths?.length ? files.map(f => f.path) : undefined, this.cancellationToken);
           if (history) flows.history = history;
           this.throwIfCancelled("write");

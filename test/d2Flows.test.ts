@@ -81,3 +81,26 @@ test("D2 resolves cross-file call charts and recursion with directional caller/c
   assert.ok(charts.every(c => report.layouts[c.layout].routes.length === c.edges.length));
   assert.ok(charts.some(c => c.edges.some(e => e.from === e.to)));
 });
+
+test("large diagram generation exposes real stage and chart counts, including cached layouts", async () => {
+  const project = analyze("export function run(x) { if (x) return 1; return 0; }");
+  const events: import("../src/services/d2Flows").FlowBuildProgress[] = [];
+  const report = await buildFlowReport(project, () => false, [], undefined, undefined, undefined,
+    event => events.push(event));
+  assert.equal(report.partial, false);
+  assert.ok(events.some(event => event.stage === "analysis"));
+  const layouts = events.filter(event => event.stage === "layouts");
+  assert.equal(layouts[0].completed, 0);
+  assert.equal(layouts.at(-1)!.completed, report.charts.length);
+  assert.equal(layouts.at(-1)!.total, report.charts.length);
+  assert.ok(layouts.every((event, i) => !i || event.completed >= layouts[i-1].completed));
+});
+
+test("cancellation during diagram progress never returns a complete report", async () => {
+  const project = analyze("export function run(x) { if (x) return 1; return 0; }");
+  let cancelled = false;
+  const report = await buildFlowReport(project, () => cancelled, [], undefined, undefined, undefined,
+    event => { if (event.stage === "layouts" && event.completed === 0) cancelled = true; });
+  assert.equal(report.partial, true);
+  assert.equal(report.charts.length, 0);
+});

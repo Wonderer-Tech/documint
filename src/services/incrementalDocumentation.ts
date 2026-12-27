@@ -1,6 +1,7 @@
 import type { ErFacts } from "../analyzer/erEvidence";
 import type { ApiOperation } from "./apiExplorer";
 import { createHash } from "node:crypto";
+import { gzipSync, gunzipSync } from "node:zlib";
 import type { WorkspaceFile } from "../types";
 import type { FileAnalysis, ProjectAnalysis, SourceAnalyzer } from "../analyzer/sourceAnalyzer";
 import type { LanguageAnalysis } from "../analyzer/languageFlows";
@@ -11,7 +12,11 @@ import { renderLocalFileDocumentationFromModel } from "./localFileDocumentation"
 export const INCREMENTAL_DOCUMENTATION_VERSION = "incremental-v8";
 export const INCREMENTAL_DOCUMENTATION_CACHE_FILE = ".documint-incremental-cache.json";
 const MAX_BYTES = 32 * 1024 * 1024;
-const MAX_LAYOUTS = 2048;
+// Keep enough reusable geometry for medium-sized real projects without
+// allowing unbounded decompression or a cache larger than the disk budget.
+const MAX_LAYOUTS = 8192;
+const MAX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
+const COMPRESS_ABOVE = 1024 * 1024;
 type Point = { x: number; y: number };
 export interface CachedLayout { positions: Point[]; routes: Point[][] }
 interface FileRecord {
@@ -46,7 +51,11 @@ export class IncrementalDocumentation {
       const envelope = JSON.parse(serialized);
       if (envelope.version !== INCREMENTAL_DOCUMENTATION_VERSION ||
           typeof envelope.payload !== "string" || digest(envelope.payload) !== envelope.checksum) return cache;
-      const payload = JSON.parse(envelope.payload) as Payload;
+      if (envelope.encoding !== undefined && envelope.encoding !== "gzip-base64") return cache;
+      const decoded = envelope.encoding === "gzip-base64"
+        ? gunzipSync(Buffer.from(envelope.payload, "base64"), { maxOutputLength: MAX_UNCOMPRESSED_BYTES }).toString("utf8")
+        : envelope.payload;
+      const payload = JSON.parse(decoded) as Payload;
       const files = new Map(payload.files);
       const layouts = new Map(payload.layouts);
       for (const [path, item] of files) {
@@ -61,8 +70,12 @@ export class IncrementalDocumentation {
   }
 
   serialize(): string | undefined {
-    const payload = JSON.stringify({ files: [...this.files], layouts: [...this.layouts] });
-    const serialized = JSON.stringify({ version: INCREMENTAL_DOCUMENTATION_VERSION, checksum: digest(payload), payload });
+    const raw = JSON.stringify({ files: [...this.files], layouts: [...this.layouts] });
+    const bytes = Buffer.byteLength(raw);
+    if (bytes > MAX_UNCOMPRESSED_BYTES) return undefined;
+    const encoding = bytes > COMPRESS_ABOVE ? "gzip-base64" : undefined;
+    const payload = encoding ? gzipSync(raw, { level: 1 }).toString("base64") : raw;
+    const serialized = JSON.stringify({ version: INCREMENTAL_DOCUMENTATION_VERSION, checksum: digest(payload), payload, encoding });
     return Buffer.byteLength(serialized) <= MAX_BYTES ? serialized : undefined;
   }
 
