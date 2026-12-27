@@ -1,3 +1,4 @@
+import { fork } from "node:child_process";
 import {architectureFingerprint,type ArchitectureInputs} from "../src/services/architectureInputs";
 import {coverageFingerprint,type CoverageInputs} from "../src/services/coverageReport";
 import { buildFlowReport } from "../src/services/d2Flows";
@@ -53,6 +54,7 @@ function runtimeModule(filename: string, dependencies: Record<string, unknown>):
   }
   const module = { exports: {} as Record<string, any> };
   runInNewContext(compiled, {
+    __dirname: path.resolve("dist"), process: {env: process.env},
     module, exports: module.exports, Buffer, Error, console, setTimeout, clearTimeout,
     require(id: string) {
       if (!(id in dependencies)) throw new Error(`Unexpected runtime dependency: ${id}`);
@@ -112,6 +114,8 @@ function boundary() {
     vscode,
     crypto,
     "node:crypto": crypto,
+    "node:child_process": { fork },
+    "node:path": path,
     path,
     marked: { marked },
     "../config/configuration": { getDocuMintConfiguration: () => ({ get: (key: string) => settings[key] }) },

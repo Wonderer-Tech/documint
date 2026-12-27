@@ -29,3 +29,15 @@ for (const lang of ["bash", "graphql", "html", "json", "prisma", "scala", "scss"
 }
 
 cpSync("tools/d2-process.cjs","dist/d2/d2-process.cjs");
+
+// Keep CPU-heavy source analysis, layout scheduling and rendering off the extension host.
+import { build, context } from "esbuild";
+const local = {entryPoints: ["tools/local-process.ts"], bundle: true, platform: "node",
+  format: "cjs", outfile: "dist/local-process.cjs"};
+if (process.argv.includes("--watch")) {
+  const extension = {...local, entryPoints: ["src/extension.ts"], external: ["vscode"],
+    outfile: "dist/extension.js", logLevel: "info"};
+  await Promise.all([local, extension].map(async options => (await context(options)).watch()));
+} else {
+  await build(local);
+}

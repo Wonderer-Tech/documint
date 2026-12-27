@@ -1,12 +1,14 @@
-import { loadIncrementalDocumentation, saveIncrementalDocumentation, writeAtomicCache } from "./incrementalDocumentationStorage";
+import { writeAtomicCache } from "./incrementalDocumentationStorage";
 import {resolveArchitectureSelection,readArchitectureInputs,architectureFingerprint} from "./architectureInputs";
 import {readCoverageInputs} from "./coverageInputs";
 import {coverageFingerprint} from "./coverageReport";
 import { readGitHistory, gitHistoryFingerprint } from "./gitHistory";
-import { buildFlowReport } from "./d2Flows";
+import { fork } from "node:child_process";
+import { join } from "node:path";
+import type { LocalJob, LocalMessage, LocalResult } from "./localBuild";
+import { INCREMENTAL_DOCUMENTATION_CACHE_FILE } from "./incrementalDocumentation";
 import { readProjectInputs } from "./projectInputs";
 import * as vscode from "vscode";
-import { SourceAnalyzer } from "../analyzer/sourceAnalyzer";
 import { WorkspaceScanner } from "../scanner/workspaceScanner";
 import {
   DocumentationError,
@@ -22,7 +24,6 @@ import {
   type LocalDocumentationCacheManifest,
   type LocalDocumentationOutputHashes,
 } from "./localDocumentationCache";
-import { buildLocalDocumentationDocument } from "./localDocumentationDocument";
 import { sanitizeGeneratedOutputs } from "./outputSanitizer";
 import { DOCUMINT_OUTPUT_DIRECTORY } from "../outputDirectory";
 import { normalizeMindMapMode, type MindMapMode } from "./mindMapPolicy";
@@ -41,7 +42,6 @@ export interface LocalDocumentationGeneratorOptions {
  */
 export class LocalDocumentationGenerator {
   private readonly scanner = new WorkspaceScanner();
-  private readonly analyzer = new SourceAnalyzer();
   private cancellationToken?: vscode.CancellationToken;
   private progressCallback?: (progress: GenerationProgress) => void;
 
@@ -133,45 +133,21 @@ export class LocalDocumentationGenerator {
       message: `Analyzing ${files.length} source file${files.length === 1 ? "" : "s"} locally...`,
     });
 
-    const incremental = await loadIncrementalDocumentation(docsFolder);
-    const project = incremental.analyze(this.analyzer, files, !options.targetPaths?.length);
-
-    this.throwIfCancelled("format");
-    this.report({
-      phase: "formatting",
-      currentFile: "",
-      totalFiles: files.length,
-      processedFiles: files.length,
-      percentage: 65,
-      message: "Building local project, API, and dependency documentation...",
-    });
-
+    let cache: string | undefined;
+    try {
+      const uri = vscode.Uri.joinPath(docsFolder, INCREMENTAL_DOCUMENTATION_CACHE_FILE);
+      cache = Buffer.from(await vscode.workspace.fs.readFile(uri)).toString("utf8");
+    } catch { /* First run or unavailable cache. */ }
     this.report({
       phase: "formatting", currentFile: "", totalFiles: files.length, processedFiles: files.length,
-      percentage: 66, message: "Reading Git architecture snapshots...",
+      percentage: 36, message: "Reading Git architecture snapshots...",
     });
     const architecture = outputFormat === "markdown" ? undefined : await readArchitectureInputs(workspaceFolder,selection,this.cancellationToken);
     this.throwIfCancelled("format");
-    const flows = outputFormat === "markdown" ? undefined :
-      await buildFlowReport(project, () => !!this.cancellationToken?.isCancellationRequested, files, incremental, coverage, architecture, progress => {
-        const percentage = progress.stage === "layouts"
-          ? 70 + 10 * (progress.total ? progress.completed / progress.total : 1)
-          : 68;
-        this.report({ phase: "formatting", currentFile: "", totalFiles: files.length,
-          processedFiles: files.length, percentage, message: progress.message });
-      });
-    if (flows && history) flows.history = history;
-    this.throwIfCancelled("format");
-    this.report({
-      phase: "formatting", currentFile: "", totalFiles: files.length, processedFiles: files.length,
-      percentage: 81, message: "Rendering documentation and interactive visuals...",
+    const document = await this.runLocalBuild({
+      name: workspaceFolder.name, files, full: !options.targetPaths?.length, format: outputFormat,
+      cache, mindMap, inputs: projectInputs, history, coverage, architecture,
     });
-    const document = buildLocalDocumentationDocument(
-      workspaceFolder.name,
-      files,
-      project,
-      { ...projectInputs, mindMap, flows, renderFile: file => incremental.renderFile(file) },
-    );
 
     this.throwIfCancelled("write");
     this.report({
@@ -222,8 +198,12 @@ export class LocalDocumentationGenerator {
     await sanitizeGeneratedOutputs(outputPaths);
 
     this.throwIfCancelled("write");
-    await saveIncrementalDocumentation(docsFolder, incremental);
-    if (!flows?.partial) await this.writeCacheManifest(docsFolder, cacheKey, outputPaths);
+    if (document.cache) {
+      await writeAtomicCache(docsFolder, INCREMENTAL_DOCUMENTATION_CACHE_FILE, document.cache)
+        .catch(error => console.warn("Could not save incremental documentation cache:", error));
+    }
+    this.throwIfCancelled("write");
+    if (!document.partial) await this.writeCacheManifest(docsFolder, cacheKey, outputPaths);
 
     this.report({
       phase: "complete",
@@ -231,7 +211,7 @@ export class LocalDocumentationGenerator {
       totalFiles: files.length,
       processedFiles: files.length,
       percentage: 100,
-      message: incremental.summary() + " AI semantic requests: 0.",
+      message: document.summary + " AI semantic requests: 0.",
     });
 
     return outputPaths;
@@ -345,6 +325,35 @@ export class LocalDocumentationGenerator {
         uri.fsPath,
         error instanceof Error ? error : undefined,
       );
+    }
+  }
+
+  private async runLocalBuild(job: LocalJob): Promise<LocalResult> {
+    const child = fork(join(__dirname, "local-process.cjs"), [], {
+      execArgv: [], serialization: "advanced", stdio: ["ignore", "ignore", "pipe", "ipc"],
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "", VSCODE_INSPECTOR_OPTIONS: "" },
+    });
+    let stderr = "";
+    child.stderr?.on("data", chunk => { stderr = (stderr + String(chunk)).slice(-500); });
+    const cancellation = this.cancellationToken?.onCancellationRequested(() => child.kill());
+    try {
+      return await new Promise<LocalResult>((resolve, reject) => {
+        child.once("error", reject);
+        child.once("exit", code => reject(new DocumentationError(
+          this.cancellationToken?.isCancellationRequested ? "Generation cancelled" :
+            "Local build process exited " + code + " " + stderr, "format")));
+        child.on("message", (data: LocalMessage) => {
+          if ("result" in data) resolve(data.result);
+          else if ("error" in data) reject(new DocumentationError(data.error, "format"));
+          else this.report({phase: "formatting", currentFile: "", totalFiles: job.files.length,
+            processedFiles: job.files.length, ...data});
+        });
+        child.send(job, error => { if (error) reject(error); });
+      });
+    } finally {
+      cancellation?.dispose();
+      if (child.connected) child.disconnect();
+      if (child.exitCode === null) child.kill();
     }
   }
 

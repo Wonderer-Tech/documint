@@ -130,3 +130,26 @@ test("packaged D2 process compiles real WASM despite invalid inherited debug pre
     assert.equal(diagram.connections?.length,1);
   } finally {await engine.dispose();}
 });
+
+test("parallel D2 keeps serial chart order and shares repeated topologies", {timeout: 30000}, async () => {
+  const project = analyze("export function example(){ return 1; }");
+  const flows = Array.from({length: 70}, (_, i) => ({
+    title: "Branch " + i,
+    nodes: Array.from({length: 10}, (_, n) => ({
+      label: String(n), path: "src/form.ts", line: 1, kind: "action" as const,
+    })),
+    edges: [
+      ...Array.from({length: 9}, (_, n) => ({from: n, to: n + 1, label: ""})),
+      ...Array.from({length: 7}, (_, n) => n).filter(n => i & (1 << n))
+        .map(n => ({from: n, to: 9, label: ""})),
+    ],
+  }));
+  project.files[0].flows = [...flows, ...flows];
+  const serial = await buildFlowReport(project);
+  const parallel = await buildFlowReport(project, () => false, [], undefined, undefined, undefined,
+    undefined, undefined, 2);
+  assert.equal(parallel.partial, false);
+  assert.ok(parallel.layouts.length >= 70);
+  assert.deepEqual(parallel.charts, serial.charts);
+  assert.deepEqual(parallel.layouts, serial.layouts);
+});

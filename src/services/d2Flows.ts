@@ -1,3 +1,4 @@
+import {availableParallelism} from "node:os";
 import {buildCodeSearchIndex,type CodeSearchIndex} from "./codeSearch";
 import {buildArchitectureReport,architectureComparisonCharts,type ArchitectureReport} from "./architectureReport";
 import type {ArchitectureInputs} from "./architectureInputs";
@@ -146,15 +147,14 @@ export type FlowBuildProgress =
   | { stage: "analysis"; message: string }
   | { stage: "layouts"; completed: number; total: number; compiled: number; reused: number; message: string };
 
-export async function buildFlowReport(project: ProjectAnalysis, cancelled = () => false, files: WorkspaceFile[] = [], incremental?: IncrementalDocumentation, coverage?:CoverageInputs,architecture?:ArchitectureInputs, onProgress?: (progress: FlowBuildProgress) => void, options?: {create: () => Engine; timeoutMs: number}): Promise<FlowReport> {
+export async function buildFlowReport(project: ProjectAnalysis, cancelled = () => false, files: WorkspaceFile[] = [], incremental?: IncrementalDocumentation, coverage?:CoverageInputs,architecture?:ArchitectureInputs, onProgress?: (progress: FlowBuildProgress) => void, options?: {create: () => Engine; timeoutMs: number}, parallelism = 1): Promise<FlowReport> {
   const report: FlowReport = { charts: [], layouts: [], partial: false, impact: buildImpactIndex(project) };
   const cache = new Map<string, number>();
-  let engine: Engine | undefined;
-  const shutdown = async () => {
-    const current = engine;
-    engine = undefined;
-    if (!current) return;
-    await bounded(current.dispose(),500).catch(()=>{});
+  const engines = new Map<number, Engine>();
+  const shutdown = async (lane: number) => {
+    const current = engines.get(lane);
+    engines.delete(lane);
+    if (current) await bounded(current.dispose(), 500).catch(() => {});
   };
   try {
     const stage = (message: string) => onProgress?.({ stage: "analysis", message });
@@ -200,57 +200,81 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
       }
     };
     layoutProgress(true);
-    for (const chart of inventory) {
-      // Cached geometry can otherwise run thousands of iterations without
-      // yielding to the Extension Host or its cancellation event.
-      if (completed && completed % 64 === 0) await new Promise<void>(resolve => setImmediate(resolve));
-      if (cancelled()) { report.partial = true; break; }
-      completed++;
+    // Assign indices in source order before any asynchronous compilation.
+    // Duplicate topologies share one job, even while the first is in flight.
+    const jobs: {source: string; index: number; layout: number; copies: number; geometry?: Layout}[] = [];
+    const indices: number[] = [];
+    for (const [index, chart] of inventory.entries()) {
+      if (index % 64 === 0) await new Promise<void>(resolve => setImmediate(resolve));
+      if (cancelled()) return { ...report, partial: true };
       const source = topology(chart);
       let layout = cache.get(source);
       if (layout === undefined) {
-        let geometry = incremental?.getLayout(source, chart.nodes.length, chart.edges.length);
-        if (geometry) reused++;
-        else {
-          for (let attempt=0; attempt<2; attempt++) {
-            if (cancelled()) break;
-            try {
-              if (!engine) {
-                if (options) engine = options.create();
-                else {
-                  const bundled=join(__dirname,"d2/d2-process.cjs");
-                  engine=startD2(existsSync(bundled)?bundled:join(__dirname,"../dist/d2/d2-process.cjs"));
-                }
-              }
-              geometry = await bounded(compileLayout(engine, source, chart), options?.timeoutMs ?? 10000, cancelled);
-              break;
-            } catch (error) {
-              await shutdown();
-              if (cancelled()) break;
-              const reason = error instanceof Error ? error.message.slice(0,240) : "unknown worker failure";
-              const message = `D2 layout ${completed}/${inventory.length} (${chart.group}): ${reason}`;
-              if (attempt) throw new D2LayoutError(message);
-              onProgress?.({stage:"layouts",completed:completed-1,total:inventory.length,compiled,reused,
-                message:message + ". Restarting D2 process..."});
-            }
-          }
-          if (!geometry) { report.partial=true; break; }
-          incremental?.setLayout(source,geometry);
-          compiled++;
-        }
-        layout = report.layouts.push(geometry) - 1;
+        layout = jobs.length;
         cache.set(source, layout);
-      } else reused++;
-      report.charts.push({ ...chart, layout });
-      layoutProgress();
+        jobs.push({source, index, layout, copies: 0,
+          geometry: incremental?.getLayout(source, chart.nodes.length, chart.edges.length)});
+      }
+      jobs[layout].copies++;
+      indices.push(layout);
     }
+    const pending = jobs.filter(job => !job.geometry);
+    completed = reused = jobs.reduce((n, job) => n + (job.geometry ? job.copies : 0), 0);
+    let cursor = 0, stopped = false;
+    const run = async (lane: number) => {
+      while (!stopped && !cancelled() && cursor < pending.length) {
+        const job = pending[cursor++];
+        const chart = inventory[job.index];
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (stopped || cancelled()) return;
+          try {
+            let engine = engines.get(lane);
+            if (!engine) {
+              const bundled = join(__dirname, "d2/d2-process.cjs");
+              engine = options ? options.create() :
+                startD2(existsSync(bundled) ? bundled : join(__dirname, "../dist/d2/d2-process.cjs"));
+              engines.set(lane, engine);
+            }
+            job.geometry = await bounded(compileLayout(engine, job.source, chart),
+              options?.timeoutMs ?? 10000, () => stopped || cancelled());
+            break;
+          } catch (error) {
+            await shutdown(lane);
+            if (stopped || cancelled()) return;
+            const reason = error instanceof Error ? error.message.slice(0,240) : "unknown worker failure";
+            const message = `D2 layout ${job.index+1}/${inventory.length} (${chart.group}): ${reason}`;
+            if (attempt) throw new D2LayoutError(message);
+            onProgress?.({stage:"layouts", completed, total:inventory.length, compiled, reused,
+              message:message + ". Restarting D2 process..."});
+          }
+        }
+        if (stopped || cancelled()) return;
+        compiled++;
+        reused += job.copies - 1;
+        completed += job.copies;
+        layoutProgress();
+      }
+    };
+    const lanes = Math.min(Math.max(1, availableParallelism()-1), 4, parallelism, Math.ceil(pending.length / 64));
+    try {
+      await Promise.all(Array.from({length: lanes}, (_, lane) => run(lane)));
+    } finally {
+      stopped = true;
+    }
+    if (cancelled()) return { ...report, partial: true };
+    for (const job of jobs) {
+      if (!job.geometry) throw new D2LayoutError("Missing D2 geometry");
+      report.layouts.push(job.geometry);
+    }
+    for (const job of pending) incremental?.setLayout(job.source, job.geometry!);
+    report.charts = inventory.map((chart, i) => ({ ...chart, layout: indices[i] }));
     if (cancelled()) report.partial = true;
     layoutProgress(true);
   } catch (error) {
     if (error instanceof D2LayoutError) throw error;
     report.partial = true;
   } finally {
-    await shutdown();
+    await Promise.all([...engines.keys()].map(shutdown));
   }
   return report;
 }
