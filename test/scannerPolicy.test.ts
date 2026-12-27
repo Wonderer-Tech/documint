@@ -88,6 +88,7 @@ test("workspace policy keeps default test/spec and DocuMint output exclusions", 
   assert.equal(excludes.includes("**/*.test.*"), true);
   assert.equal(excludes.includes("**/*.spec.*"), true);
   assert.equal(excludes.includes("**/documint/**"), true);
+  assert.equal(excludes.includes("**/test-results/**"), true);
 });
 
 test("workspace boundary rejects sibling paths", () => {

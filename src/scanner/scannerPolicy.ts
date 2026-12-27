@@ -91,6 +91,7 @@ export const DEFAULT_EXCLUDE_PATTERNS = [
   "**/docs/**",
   `**/${DOCUMINT_OUTPUT_DIRECTORY}/**`,
   "**/coverage/**",
+  "**/test-results/**",
   "**/*.min.*",
   "**/*.test.*",
   "**/*.spec.*",
