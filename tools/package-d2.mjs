@@ -8,7 +8,11 @@ for (const item of ["dist/node-cjs", "dist/wasm", "LICENSE.txt", "THIRD_PARTY_NO
 // Keep grammars out of the generated report. Only the extension loads them.
 const parsers = "dist/parsers";
 mkdirSync(parsers, { recursive: true });
-for (const file of ["web-tree-sitter.cjs", "web-tree-sitter.wasm", "LICENSE"]) {
+// The upstream CJS and WASM both contain relative sourceMappingURL records.
+// Keep their original maps adjacent so the Extension Development Host debugger
+// never tries to read an asset omitted by our packaging step.
+for (const file of ["web-tree-sitter.cjs", "web-tree-sitter.cjs.map",
+  "web-tree-sitter.wasm", "web-tree-sitter.wasm.map", "LICENSE"]) {
   cpSync("node_modules/web-tree-sitter/" + file, parsers + "/" + file);
 }
 const repomix = "node_modules/@repomix/tree-sitter-wasms";

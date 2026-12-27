@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { SourceAnalyzer } from "../src/analyzer/sourceAnalyzer";
 import { analyzeLanguageFlows } from "../src/analyzer/languageFlows";
 import { LANGUAGE_TO_EXTENSIONS } from "../src/scanner/scannerPolicy";
@@ -59,4 +61,16 @@ test("loop exits, switch fallthrough, Rust match, XSLT and literal isolation", a
   assert.equal(cond.nodes[2].label, "save()");
   assert.ok(sql.title.startsWith("run") && sql.edges.some(e=>e.label === "No"));
   assert.doesNotMatch(JSON.stringify([py,c,rust,xml,sql]),/PRIVATE_VALUE/);
+});
+
+test("packaged Tree-sitter runtime includes the exact adjacent upstream source maps", () => {
+  execFileSync(process.execPath, ["tools/package-d2.mjs"]);
+  for (const runtime of ["web-tree-sitter.cjs", "web-tree-sitter.wasm"]) {
+    const artifact = readFileSync("dist/parsers/" + runtime);
+    const mapName = runtime + ".map";
+    assert.ok(artifact.includes(Buffer.from(mapName)), runtime + " map reference");
+    const map = readFileSync("dist/parsers/" + mapName);
+    assert.deepEqual(map, readFileSync("node_modules/web-tree-sitter/" + mapName));
+    assert.equal(JSON.parse(map.toString("utf8")).version, 3);
+  }
 });
