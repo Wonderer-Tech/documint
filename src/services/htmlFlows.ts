@@ -31,10 +31,30 @@ export function flowFragments(report: FlowReport | undefined, nonce: string) {
     hasEdges: edges.length > 0,
   }));
   const data = encode({ charts, impact: report.impact, chunkSize });
-  const details = report.charts.map(({ nodes, edges }) => ({
-    nodes: nodes.map(node => node.dataId ? { ...node, dataId: compactId(node.dataId) } : node),
-    edges,
-  }));
+  const strings = new Map<string, number>();
+  const intern = (value: string) => {
+    if (!strings.has(value)) strings.set(value, strings.size);
+    return strings.get(value)!;
+  };
+  // Keep exact source links and coordinates while sharing repeated labels,
+  // paths and identifiers across independently loaded diagram chunks.
+  const details = report.charts.map(({ nodes, edges }) => [
+    nodes.map(({ label, path, line, kind, dataId, ...metadata }) => [
+      intern(label), intern(path), line, intern(kind),
+      ...(dataId || Object.keys(metadata).length ? [dataId ? compactId(dataId) : null, metadata] : []),
+    ]),
+    edges.map(({ from, to, label, callSites, dataSite }) => [
+      from, to, intern(label),
+      ...(callSites || dataSite ? [
+        callSites?.map(site => [site.line, site.column]) ?? null,
+        ...(dataSite ? [[intern(dataSite.path), dataSite.line, dataSite.column]] : []),
+      ] : []),
+    ]),
+  ]);
+  const layouts = report.layouts.map(({ positions, routes }) => [
+    positions.map(({ x, y }) => [x, y]),
+    routes.map(route => route.map(({ x, y }) => [x, y])),
+  ]);
   const terms = new Map<string, number>();
   const searchRows = report.charts.map(chart => [...new Set(chart.nodes.map(node => {
     const term = (node.path + " " + node.label).toLowerCase();
@@ -42,7 +62,8 @@ export function flowFragments(report: FlowReport | undefined, nonce: string) {
     return terms.get(term)!;
   }))]);
   const searchData = encode({ terms: [...terms.keys()], rows: searchRows });
-  const payloads = chunks("chart", details) + chunks("layout", report.layouts) +
+  const payloads = chunks("chart", details) + chunks("layout", layouts) +
+    `<script nonce="${nonce}" type="application/json" id="df-strings">${encode([...strings.keys()])}</script>` +
     `<script nonce="${nonce}" type="application/json" id="df-search">${searchData}</script>`;
   return {
     toc: '<ul><li><a class="toc-link level-1" href="#dm-flows"><span class="toc-text">Flow explorer</span></a></li></ul>',

@@ -30,7 +30,7 @@ export function* callGraphCharts(graph: CallGraph): Generator<Flow & { group: st
         }),
         edges: page.map(e => ({ from: indices.get(e.from)!, to: indices.get(e.to)!,
           label: e.sites.every(s=>s.render) ? "renders · L"+e.sites[0].line : e.sites.length === 1 ? "calls · L" + e.sites[0].line : "calls ×" + e.sites.length,
-          callSites: e.sites })),
+          callSites: e.sites.map(({ line, column }) => ({ line, column })) })),
       };
     }
   }

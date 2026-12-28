@@ -123,7 +123,7 @@ test("offline impact controls execute the serialized engine and navigate complet
     createElementNS() { return new Element(); }, addEventListener() {} };
   class Option extends Element { constructor(text: string,value: string) { super(); this.textContent=text; this.value=value; } }
   runInNewContext(flowScript, { document, Option, ResizeObserver: class { observe() {} }, setTimeout, clearTimeout });
-  assert.deepEqual(loaded, ["df-data", "df-chart-0", "df-layout-0"]);
+  assert.deepEqual(loaded, ["df-data", "df-chart-0", "df-strings", "df-layout-0"]);
   get("category").value = "Feature journey";
   get("category").onchange!();
   get("search").value = "Feature journey";

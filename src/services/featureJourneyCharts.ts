@@ -65,7 +65,7 @@ export function* featureJourneyCharts(graph: CallGraph): Generator<Flow & { grou
         const to = add(edge.to);
         if (to === undefined) continue;
         edges.push({ from, to, label: edge.sites.every(site=>site.render) ? "renders · L"+edge.sites[0].line : edge.sites.length === 1 ? "call · L" + edge.sites[0].line :
-          "calls ×" + edge.sites.length, callSites: edge.sites });
+          "calls ×" + edge.sites.length, callSites: edge.sites.map(({ line, column }) => ({ line, column })) });
       }
     }
     if (!edges.length) continue;

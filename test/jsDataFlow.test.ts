@@ -66,13 +66,14 @@ test("defaults, expressions, destructuring, rest and async return dependencies a
   assert.equal(edges.filter(e => e.target.label === "rest" && e.label.startsWith("argument ")).length, 2);
 });
 
-test("unknown calls and spreads do not invent cross-file transfers; nested call sites are conservative", () => {
+test("unknown calls and spreads do not add transfers; the known inner call still links", () => {
   const { edges, data } = graph({ "app.ts": `
     function fn(a: any, b: any) { return a; }
     function run(items: any) { fn(...items, 2); external(items); fn(1, 2)(); }
   ` });
-  assert.equal(edges.filter(e => /^argument \d+$/.test(e.label)).length, 0);
-  assert.ok(data.unresolvedCalls >= 3);
+  assert.deepEqual(edges.filter(e => /^argument \d+$/.test(e.label)).map(e => e.label), ["argument 1", "argument 2"]);
+  assert.equal(data.unresolvedCalls, 2);
+  assert.equal(data.unresolvedCallBreakdown.ambiguousSite, 0);
   assert.ok(edges.some(e => e.label === "argument value"));
 });
 
@@ -145,4 +146,25 @@ test("wide data flow uses a named-value overview and retains expression edges in
   assert.ok(details.length > overview.length && overview.length > 0);
   assert.ok(overview.some(c => c.nodes.some(n => n.label === "value")));
   assert.ok(details.flatMap(c => c.edges).length > overview.flatMap(c => c.edges).length);
+});
+
+test("nested calls sharing a starting column link the inner call by AST range", () => {
+  const { project, data } = graph({
+    "chain.ts": `
+      function render(input: string) { return input; }
+      export function run(value: string) { return render(value).trim(); }
+    `,
+  });
+  const render = project.callGraph!.functions.find(fn => fn.name === "render")!;
+  const run = project.callGraph!.functions.find(fn => fn.name === "run")!;
+  const nodes = new Map(data.nodes.map(node => [node.id, node]));
+  assert.ok(data.edges.some(edge =>
+    nodes.get(edge.from)?.owner === run.id && nodes.get(edge.from)?.kind === "argument" &&
+    nodes.get(edge.to)?.owner === render.id && nodes.get(edge.to)?.label === "input"));
+  assert.ok(data.edges.some(edge =>
+    nodes.get(edge.from)?.owner === render.id && nodes.get(edge.from)?.kind === "return" &&
+    nodes.get(edge.to)?.owner === run.id && nodes.get(edge.to)?.kind === "result"));
+  assert.equal(data.unresolvedCalls, 1);
+  assert.equal(data.unresolvedCallBreakdown?.dynamicReceiver, 1);
+  assert.equal(data.unresolvedCallBreakdown?.ambiguousSite, 0);
 });

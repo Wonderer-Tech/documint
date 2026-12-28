@@ -2,7 +2,7 @@ import { SecurityCollector, propertyName, securityLiteral, type SecurityFacts, t
 import { collectDependencyFacts, dependencySite, literalModule, type DependencyFacts } from "./dependencyFacts";
 import { babelSite, babelUnreachable, deadFacts, moduleUses, type DeadFacts, type DeadSite } from "./deadCode";
 import { type HttpMethod, HTTP_METHODS, safeApiPattern, safeApiName, type ApiRouteRegistration, type ResolvedApiRoute, type ApiRouteFacts, type ApiRouter, type ApiRouterRef, type ApiHandlerEvidence, type ApiRequestLocation, type ApiResponseEvidence } from "./apiEvidence";
-import { DataCollector, type DataFacts } from "./jsDataFlow";
+import { callRange, callSiteKey, DataCollector, type CallRange, type DataFacts } from "./jsDataFlow";
 import { relativeModulePath } from "./jsModuleResolution";
 import { VISITOR_KEYS, isReferenced } from "@babel/types";
 import type * as t from "@babel/types";
@@ -28,7 +28,7 @@ export type UnresolvedCallReason = "externalImport" | "dynamicReceiver" | "local
 export interface CallFacts {
   webSteps?:WebStep[];
   functions: CallFunction[];
-  calls: { caller: string; target?: Reference; dynamicReceiver?: boolean; render?:boolean; dispatch?:boolean; scheduled?:boolean; line: number; column: number }[];
+  calls: { caller: string; target?: Reference; dynamicReceiver?: boolean; render?:boolean; dispatch?:boolean; scheduled?:boolean; range?:CallRange; line: number; column: number }[];
   exports: { name: string; target?: Reference }[];
   stars: string[];
   data?: DataFacts;
@@ -37,7 +37,7 @@ export interface CallFacts {
 }
 export interface CallGraph {
   functions: CallFunction[];
-  edges: { from: string; to: string; sites: { line: number; column: number; render?:boolean; dispatch?:boolean; scheduled?:boolean }[] }[];
+  edges: { from: string; to: string; sites: { line: number; column: number; range?:CallRange; render?:boolean; dispatch?:boolean; scheduled?:boolean }[] }[];
   unresolved: number;
   unresolvedByCaller: Record<string, number>;
   unresolvedSites?: Record<string, UnresolvedCallReason>;
@@ -863,7 +863,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     const callee = unwrap(node.callee);
     return { caller, target, ...(!target && (callee.type === "MemberExpression" || callee.type === "OptionalMemberExpression")
       ? { dynamicReceiver: true } : {}), line: lineOf(node),
-      column: (node.loc?.start.column ?? 0) + 1, ...(dispatch ? { dispatch: true } : {}),
+      column: (node.loc?.start.column ?? 0) + 1, range: callRange(node), ...(dispatch ? { dispatch: true } : {}),
       ...(scheduled ? { scheduled: true } : {}) };
   });
   return { webSteps, functions, exports, stars, entries, api, deadCode, dependencyFacts, securityFacts,
@@ -932,14 +932,14 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
       const source = call.target && "source" in call.target ? call.target.source : undefined;
       const external = source && !source.startsWith(".") && !source.startsWith("/") &&
         !source.startsWith("@/") && !source.startsWith("#") && !imports.get(path)?.get(source);
-      unresolvedSites[JSON.stringify([call.caller, call.line, call.column])] =
+      unresolvedSites[callSiteKey(call.caller, call.line, call.column, call.range)] =
         external ? "externalImport" : call.dynamicReceiver ? "dynamicReceiver" : "localBinding";
       continue;
     }
     const key = JSON.stringify([call.caller, to]);
     let edge = edges.get(key);
     if (!edge) { edge = { from: call.caller, to, sites: [] }; edges.set(key, edge); }
-    edge.sites.push({ line: call.line, column: call.column, ...(call.render?{render:true}:{}), ...(call.dispatch ? { dispatch: true } : {}), ...(call.scheduled ? { scheduled: true } : {}) });
+    edge.sites.push({ line: call.line, column: call.column, ...(call.range ? { range: call.range } : {}), ...(call.render?{render:true}:{}), ...(call.dispatch ? { dispatch: true } : {}), ...(call.scheduled ? { scheduled: true } : {}) });
   }
   for (const [path, file] of files) for (const [index, fact] of file.callFacts!.entries.entries()) {
     const targets = fact.targets.flatMap(t => {

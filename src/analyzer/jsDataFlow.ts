@@ -10,14 +10,21 @@ export interface DataNode {
 }
 export interface DataSite { path: string; line: number; column: number }
 export interface DataEdge { from: string; to: string; label: string; site: DataSite }
-interface DataCall { caller: string; site: DataSite; args: (string | undefined)[]; result: string }
+export type CallRange = [start: number, end: number];
+interface DataCall { caller: string; site: DataSite; range?: CallRange; args: (string | undefined)[]; result: string }
 interface DataSignature { owner: string; parameters: string[][]; rest?: number; returns: string[]; generator: boolean; async: boolean }
 type DataExport = string | { source: string; name: string };
 interface DataImport { source: string; name: string; local: string; site: DataSite }
 export interface DataFacts { path: string; imports: DataImport[]; exports: { name: string; target?: DataExport }[]; stars: string[]; nodes: DataNode[]; edges: DataEdge[]; calls: DataCall[]; signatures: DataSignature[] }
 export interface DataGraph { nodes: DataNode[]; edges: DataEdge[]; functions: CallFunction[]; unresolvedCalls: number; unresolvedCallBreakdown?: Record<UnresolvedCallReason, number> }
 
-const keyOfSite = (caller: string, line: number, column: number) => JSON.stringify([caller, line, column]);
+export function callSiteKey(caller: string, line: number, column: number, range?: CallRange): string {
+  return JSON.stringify(range ? [caller, "range", ...range] : [caller, line, column]);
+}
+
+export function callRange(node: t.Node): CallRange | undefined {
+  return typeof node.start === "number" && typeof node.end === "number" ? [node.start, node.end] : undefined;
+}
 
 // Scope is the exact lexical scope from jsCallGraph, not a second parser or
 // an independent name matcher. Collection is deferred until declarations exist.
@@ -108,7 +115,7 @@ export class DataCollector<S> {
         const result = this.node(node, owner, "result", "Call result");
         if (this.calls.has(result)) return result;
         const site = this.site(node);
-        const call: DataCall = { caller: owner, site, args: [], result };
+        const call: DataCall = { caller: owner, site, range: callRange(node), args: [], result };
         this.calls.set(result, call);
         let uncertain = false;
         for (const [i, arg] of node.arguments.entries()) {
@@ -218,20 +225,19 @@ export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: st
   const signatures = new Map(facts.flatMap(f => f.signatures).map(s => [s.owner, s]));
   const calls = new Map<string, { target: string; dispatch?: boolean; scheduled?: boolean }>();
   for (const edge of graph.edges) for (const site of edge.sites)
-    calls.set(keyOfSite(edge.from, site.line, site.column), { target: edge.to, dispatch: site.dispatch, scheduled: site.scheduled });
+    calls.set(callSiteKey(edge.from, site.line, site.column, site.range), { target: edge.to, dispatch: site.dispatch, scheduled: site.scheduled });
   let unresolvedCalls = 0;
   const unresolvedCallBreakdown: Record<UnresolvedCallReason, number> = {
     externalImport: 0, dynamicReceiver: 0, localBinding: 0, ambiguousSite: 0, missingSignature: 0,
   };
-  // Nested invocation expressions can share a starting position (f()()).
-  // The existing public call-site coordinates cannot disambiguate them.
+  // Keep the ambiguity guard for parser facts without a usable source range.
   const occurrences = new Map<string, number>();
   for (const fact of facts) for (const call of fact.calls) {
-    const key = keyOfSite(call.caller, call.site.line, call.site.column);
+    const key = callSiteKey(call.caller, call.site.line, call.site.column, call.range);
     occurrences.set(key, (occurrences.get(key) ?? 0) + 1);
   }
   for (const fact of facts) for (const call of fact.calls) {
-    const key = keyOfSite(call.caller, call.site.line, call.site.column);
+    const key = callSiteKey(call.caller, call.site.line, call.site.column, call.range);
     const target = occurrences.get(key) === 1 ? calls.get(key) : undefined;
     if (target?.scheduled) continue;
     const signature = target && signatures.get(target.target);

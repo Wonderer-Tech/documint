@@ -5,10 +5,32 @@ export const flowScript = String.raw`
   const root = document.getElementById('dm-flows');
   const {charts, impact, chunkSize} = JSON.parse(document.getElementById('df-data').textContent);
   const chunks = new Map();
+  let strings;
+  function decodeChart([nodes, edges]) {
+    if (!strings) strings = JSON.parse(document.getElementById('df-strings').textContent);
+    return {
+      nodes: nodes.map(([label, path, line, kind, dataId, metadata]) => ({
+        label: strings[label], path: strings[path], line, kind: strings[kind],
+        ...(dataId ? { dataId } : {}), ...metadata
+      })),
+      edges: edges.map(([from, to, label, callSites, dataSite]) => ({
+        from, to, label: strings[label],
+        ...(callSites ? { callSites: callSites.map(([line, column]) => ({ line, column })) } : {}),
+        ...(dataSite ? { dataSite: { path: strings[dataSite[0]], line: dataSite[1], column: dataSite[2] } } : {})
+      }))
+    };
+  }
+  function decodeLayout([positions, routes]) {
+    const point = ([x, y]) => ({x, y});
+    return {positions: positions.map(point), routes: routes.map(route => route.map(point))};
+  }
   function loadPart(kind, index) {
     const id = 'df-' + kind + '-' + Math.floor(index / chunkSize);
     if (!chunks.has(id)) chunks.set(id, JSON.parse(document.getElementById(id).textContent));
-    return chunks.get(id)[index % chunkSize];
+    const chunk = chunks.get(id), offset = index % chunkSize;
+    const entry = chunk[offset];
+    if (Array.isArray(entry)) chunk[offset] = kind === 'chart' ? decodeChart(entry) : decodeLayout(entry);
+    return chunk[offset];
   }
   const resolveImpact = (${resolveChangeImpact.toString()});
   const impactOptions = new Map(), journeyOptions = new Map();
