@@ -33,6 +33,7 @@ export const mongoChainMethods = new Set([
 export type MongoExpression =
   | { kind: "client" }
   | { kind: "array" }
+  | { kind: "arrayParameter"; owner: string; slot: number }
   | { kind: "both"; left: MongoExpression; right: MongoExpression }
   | { kind: "tupleItem" | "arrayCatch"; value: MongoExpression }
   | { kind: "call"; target: CallReference }
@@ -46,6 +47,7 @@ export interface MongoFunctionEvidence {
 }
 interface FunctionEvidence {
   path: string;
+  arrayInputs?: (MongoExpression | null)[][];
   mongoResult?: MongoFunctionEvidence;
   cachedMongoClient?: boolean;
   arrayResult?: "sync" | "async";
@@ -54,13 +56,15 @@ interface FunctionEvidence {
 
 export function createMongoValueResolver(
   resolve: (path: string, target: CallReference) => FunctionEvidence | undefined,
+  local: (owner: string) => FunctionEvidence | undefined,
   isDriver: (path: string) => boolean,
   nativePromiseArrays: () => boolean,
   nativeArrayResult: (usesSplit: boolean | undefined) => boolean,
 ) {
   const memo = new Map<FunctionEvidence, MongoValue>();
+  const confirmedInputs = new Set<string>();
   function prove(
-    path: string, expression: MongoExpression, seen: Set<FunctionEvidence>, budget: { remaining: number },
+    path: string, expression: MongoExpression, seen: Set<FunctionEvidence>, budget: { remaining: number; inputs: Set<string> },
   ): MongoValue | undefined {
     if (--budget.remaining < 0) return;
     switch (expression.kind) {
@@ -68,6 +72,22 @@ export function createMongoValueResolver(
         return isDriver(path) ? "MongoClient" : undefined;
       case "array":
         return "array";
+      case "arrayParameter": {
+        const fn = local(expression.owner);
+        if (!fn?.arrayInputs?.length || !nativeArrayResult(false)) return;
+        const key = JSON.stringify([expression.owner, expression.slot]);
+        if (confirmedInputs.has(key)) return "array";
+        if (budget.inputs.has(key) || budget.inputs.size >= 32) return;
+        budget.inputs.add(key);
+        const proven = fn.arrayInputs.every(args => {
+          const argument = args[expression.slot];
+          return !!argument && prove(fn.path, argument, seen, budget) === "array";
+        });
+        budget.inputs.delete(key);
+        if (!proven) return;
+        confirmedInputs.add(key);
+        return "array";
+      }
       case "both": {
         const left = prove(path, expression.left, seen, budget);
         return left && left === prove(path, expression.right, seen, budget) ? left : undefined;
@@ -128,5 +148,5 @@ export function createMongoValueResolver(
       }
     }
   }
-  return (path: string, expression: MongoExpression) => prove(path, expression, new Set(), { remaining: 256 });
+  return (path: string, expression: MongoExpression) => prove(path, expression, new Set(), { remaining: 256, inputs: new Set() });
 }

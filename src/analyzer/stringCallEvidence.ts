@@ -18,7 +18,8 @@ export const replacesString = (method: string) => method === "replace" || method
 
 export type StringProof =
   | { kind: "primitive"; intrinsic?: "String" | "JSON" | "URL" | "atob" | "Buffer" }
-  | { kind: "runtime"; value: RuntimeProof }
+  | { kind: "parameter"; owner: string; slot: number }
+  | { kind: "runtime"; value: RuntimeProof; nullable?: true }
   | { kind: "both"; left: StringProof; right: StringProof }
   | { kind: "method"; receiver: StringProof; regex?: true }
   | { kind: "call"; target: CallReference; awaited: boolean };
@@ -27,23 +28,41 @@ export type StringUse = { receiver: StringProof; method: string };
 
 interface StringFunction {
   path: string;
+  stringInputs?: (StringProof | null)[][];
   stringResult?: { async: boolean; returns: StringProof[] };
 }
 
 export function createStringValueResolver(
   resolve: (path: string, target: CallReference) => StringFunction | undefined,
+  local: (owner: string) => StringFunction | undefined,
   intact: (name: StringIntrinsic) => boolean,
-  runtimeString: (path: string, proof: RuntimeProof) => boolean,
+  runtimeString: (path: string, proof: RuntimeProof, nullable?: true) => boolean,
 ) {
   const confirmed = new Set<StringFunction>();
-  function prove(path: string, proof: StringProof, stack: Set<StringFunction>, budget: { remaining: number }): boolean {
+  const confirmedInputs = new Set<string>();
+  function prove(path: string, proof: StringProof, stack: Set<StringFunction>, budget: { remaining: number; inputs: Set<string> }): boolean {
     if (--budget.remaining < 0) return false;
     switch (proof.kind) {
       case "primitive":
         return !proof.intrinsic || intact(proof.intrinsic) &&
           (proof.intrinsic !== "JSON" || intact("Object") && intact("Array"));
+      case "parameter": {
+        const fn = local(proof.owner);
+        if (!fn?.stringInputs?.length) return false;
+        const key = JSON.stringify([proof.owner, proof.slot]);
+        if (confirmedInputs.has(key)) return true;
+        if (budget.inputs.has(key) || budget.inputs.size >= 32) return false;
+        budget.inputs.add(key);
+        const proven = fn.stringInputs.every(args => {
+          const argument = args[proof.slot];
+          return !!argument && prove(fn.path, argument, stack, budget);
+        });
+        budget.inputs.delete(key);
+        if (proven) confirmedInputs.add(key);
+        return proven;
+      }
       case "runtime":
-        return runtimeString(path, proof.value);
+        return runtimeString(path, proof.value, proof.nullable);
       case "both":
         return prove(path, proof.left, stack, budget) && prove(path, proof.right, stack, budget);
       case "method":
@@ -61,5 +80,5 @@ export function createStringValueResolver(
       }
     }
   }
-  return (path: string, proof: StringProof) => prove(path, proof, new Set(), { remaining: 256 });
+  return (path: string, proof: StringProof) => prove(path, proof, new Set(), { remaining: 256, inputs: new Set() });
 }

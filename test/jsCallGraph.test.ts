@@ -695,6 +695,97 @@ test("imported literal arrays keep callback evidence until any consumer can alte
   }
 });
 
+test("closed helpers retain string and array argument evidence across direct callers", () => {
+  const app = `
+    function clean(input: unknown) { return input.trim().toLowerCase(); }
+    function select(rows: unknown) { return rows.filter(row => row); }
+    export function run(unknown: any) {
+      clean("a").startsWith("a");
+      clean("b");
+      select([1, 2]).join(",");
+      select([3]);
+    }
+  `;
+  const graph = analyze({ "app.ts": app });
+  assert.deepEqual(Object.values(graph.stringCallSites ?? {}).map(site => site.target), [
+    "String.prototype.toLowerCase", "String.prototype.trim", "String.prototype.startsWith",
+  ]);
+  assert.ok(Object.values(graph.arrayCallSites ?? {}).some(site => site.target === "Array.prototype.join"));
+  for (const extra of ["clean(unknown); select(unknown);", "publish(clean, select);", "clean(...unknown); select(...unknown);"]) {
+    const changed = analyze({ "app.ts": app.replace("select([3]);", "select([3]);" + extra) });
+    assert.equal(Object.keys(changed.stringCallSites ?? {}).length, 0, extra);
+    assert.ok(!Object.values(changed.arrayCallSites ?? {}).some(site => site.target === "Array.prototype.join"), extra);
+  }
+});
+
+test("native DOM collections prove elements and attributes in loops and callbacks", () => {
+  const graph = analyze({ "app.ts": `
+    export function run(custom: any) {
+      for (const link of document.querySelectorAll("a")) link.getAttribute("href");
+      const elements = Array.from(document.querySelectorAll("a"));
+      elements.forEach(element => {
+        element.removeAttribute("title");
+        Array.from(element.attributes).forEach(attribute => attribute.name.toLowerCase());
+      });
+      for (const [index, element] of elements.entries()) element.remove();
+      const changed = Array.from(document.querySelectorAll("a"));
+      changed.push(custom);
+      changed.forEach(element => element.remove());
+      custom.forEach(element => element.removeAttribute("title"));
+    }
+  ` });
+  const sites = Object.values(graph.runtimeCallSites ?? {});
+  assert.equal(sites.filter(site => site.target === "Element.remove").length, 1);
+  assert.equal(sites.filter(site => site.target === "Element.removeAttribute").length, 1);
+  assert.equal(sites.filter(site => site.target === "Element.getAttribute").length, 1);
+  assert.ok(Object.values(graph.stringCallSites ?? {}).some(site => site.target === "String.prototype.toLowerCase"));
+});
+
+test("React host clipboard events, callable returns and nullable native strings retain distinct proof", () => {
+  const graph = analyze({ "app.tsx": `
+    import { useState } from "react";
+    const factory = () => (value: unknown) => value;
+    const mixed = (choice: boolean) => choice ? (() => 1) : (() => 2);
+    export function Editor() {
+      const [, setValue] = useState("");
+      factory()("known");
+      mixed(true)();
+      const link = document.createElement("a");
+      (link.getAttribute("href") ?? "").startsWith("/");
+      (link.getAttribute("href") ?? 1).startsWith("/");
+      process.env.WEB_TITLE?.trim();
+      const element = <Custom onPaste={event => event.preventDefault()} />;
+      return <div onPaste={event => {
+        event.preventDefault();
+        setValue(event.clipboardData.getData("text/plain").trim());
+      }}>{element}</div>;
+    }
+  ` });
+  assert.equal(Object.values(graph.runtimeCallSites ?? {}).filter(site => site.target === "React.SyntheticEvent.preventDefault").length, 1);
+  assert.ok(Object.values(graph.runtimeCallSites ?? {}).some(site => site.target === "DataTransfer.getData"));
+  const strings = Object.values(graph.stringCallSites ?? {});
+  assert.equal(strings.filter(site => site.target === "String.prototype.startsWith").length, 1);
+  assert.equal(strings.filter(site => site.target === "String.prototype.trim").length, 2);
+  assert.ok(graph.edges.some(edge => edge.sites.some(site => site.line === 7 && site.column === 7) &&
+    graph.functions.find(fn => fn.id === edge.to)?.name === "(anonymous)"));
+  assert.ok(graph.edges.filter(edge => edge.sites.some(site => site.line === 8)).every(edge =>
+    graph.functions.find(fn => fn.id === edge.to)?.name === "mixed"));
+});
+
+test("a configured custom JSX runtime does not supply React event evidence", () => {
+  const graph = analyze({
+    "tsconfig.json": '{"compilerOptions":{"jsxImportSource":"other-jsx"}}',
+    "app.tsx": `
+      import { useState } from "react";
+      export function Editor() {
+        const [, set] = useState(false);
+        return <button onClick={event => { event.preventDefault(); set(true); }} />;
+      }
+    `,
+  });
+  assert.deepEqual(Object.values(graph.runtimeCallSites ?? {}).map(site => site.target), ["React.useState setState"]);
+});
+
 test("DOM argument evidence crosses closed helpers but stops at unknown and escaped calls", () => {
   const graph = analyze({ "app.ts": `
     function selected(input: Range) {

@@ -4,7 +4,9 @@ export type RuntimeValue = "Document" | "Window" | "Element" | "Node" | "Selecti
   "Hash" | "Hmac" | "Buffer" | "Number" | "Set" | "MediaElement" | "MediaPromise" | "null" |
   "RegExp" | "FormData" | "URL" | "Date" | "Map" | "IntersectionObserver" | "DOMParser" | "DateTimeFormat" |
   "Response" | "FetchPromise" | "URLSearchParams" | "NextHeadersPromise" | "NextCookiesPromise" |
-  "NextHeaders" | "NextCookies" | "DOMTokenList" | "NodeList" | "String" | "TextPromise";
+  "NextHeaders" | "NextCookies" | "DOMTokenList" | "NodeList" | "String" | "TextPromise" | "ElementArray" | "ElementEntries" |
+  "AttributeList" | "AttributeArray" | "Attribute" | "Location" | "History" | "Navigator" | "Clipboard" |
+  "ReactEvent" | "ReactClipboardEvent" | "ReactDragEvent" | "DataTransfer" | "NullableString" | "Process" | "ProcessEnv";
 type RuntimeSource = "crypto" | "node:crypto" | "buffer" | "node:buffer" | "react" | "mongodb" | "next/server" | "next/headers";
 
 export interface RuntimeInvocation {
@@ -59,7 +61,7 @@ const contracts = new Map<RuntimeValue, Map<string, Contract>>([
   ["Element", new Map([
     ["closest", contract("Element", "closest", "Element")],
     ["querySelector", contract("Element", "querySelector", "Element")],
-    ["getAttribute", contract("Element", "getAttribute")],
+    ["getAttribute", contract("Element", "getAttribute", "NullableString")],
     ["append", contract("Element", "append")],
     ["remove", contract("Element", "remove")],
     ["replaceWith", contract("Element", "replaceWith")],
@@ -84,7 +86,7 @@ const contracts = new Map<RuntimeValue, Map<string, Contract>>([
     ["digest", contract("node:crypto.Hmac", "digest")],
   ])],
   ["Buffer", new Map([["toString", contract("Buffer.prototype", "toString")]])],
-  ["Number", new Map([["toString", contract("Number.prototype", "toString")]])],
+  ["Number", new Map(methods("Number.prototype", ["toString", "toFixed"]))],
   ["Set", new Map(methods("Set.prototype", ["add", "has", "delete", "values"]))],
   ["Map", new Map(methods("Map.prototype", ["get", "set", "has", "delete", "values", "entries"]))],
   ["RegExp", new Map(methods("RegExp.prototype", ["test", "exec"]))],
@@ -101,7 +103,20 @@ const contracts = new Map<RuntimeValue, Map<string, Contract>>([
     ["text", contract("Response", "text", "TextPromise")],
     ...methods("Response", ["json", "blob", "arrayBuffer", "formData"]),
   ])],
-  ["NextHeaders", new Map(methods("Headers", ["get", "has"]))],
+  ["ElementArray", new Map([
+    ["filter", contract("Array.prototype", "filter", "ElementArray")],
+    ["entries", contract("Array.prototype", "entries", "ElementEntries")],
+  ])],
+  ["Location", new Map(methods("Location", ["assign", "replace", "reload"]))],
+  ["History", new Map(methods("History", ["replaceState", "pushState"]))],
+  ["Clipboard", new Map(methods("Clipboard", ["writeText", "readText"]))],
+  ["DataTransfer", new Map([["getData", contract("DataTransfer", "getData", "String")]])],
+  ...(["ReactEvent", "ReactClipboardEvent", "ReactDragEvent"] as const).map(type =>
+    [type, new Map(methods("React.SyntheticEvent", ["preventDefault", "stopPropagation"]))] as const),
+  ["NextHeaders", new Map([
+    ["get", contract("Headers", "get", "NullableString")],
+    ["has", contract("Headers", "has")],
+  ])],
   ["NextCookies", new Map(methods("Next.js Cookies", ["get", "getAll", "has", "set", "delete"]))],
   ["MediaElement", new Map([["play", contract("HTMLMediaElement", "play", "MediaPromise")]])],
   ["MediaPromise", new Map([["catch", contract("Promise.prototype", "catch")]])],
@@ -110,7 +125,14 @@ const contracts = new Map<RuntimeValue, Map<string, Contract>>([
 const properties: Partial<Record<RuntimeValue, ReadonlyMap<string, RuntimeValue>>> = {
   Document: new Map([["body", "Element"], ["documentElement", "Element"]]),
   Element: new Map([["parentElement", "Element"], ["classList", "DOMTokenList"],
-    ["tagName", "String"], ["innerHTML", "String"], ["outerHTML", "String"], ["textContent", "String"]]),
+    ["tagName", "String"], ["innerHTML", "String"], ["outerHTML", "String"], ["textContent", "String"],
+    ["attributes", "AttributeList"], ["firstElementChild", "Element"]]),
+  Attribute: new Map([["name", "String"], ["value", "String"]]),
+  Window: new Map([["location", "Location"], ["history", "History"], ["navigator", "Navigator"]]),
+  Navigator: new Map([["clipboard", "Clipboard"]]),
+  Process: new Map([["env", "ProcessEnv"]]),
+  ReactClipboardEvent: new Map([["clipboardData", "DataTransfer"]]),
+  ReactDragEvent: new Map([["dataTransfer", "DataTransfer"]]),
   URL: new Map([["searchParams", "URLSearchParams"], ["href", "String"], ["hostname", "String"],
     ["host", "String"], ["pathname", "String"], ["origin", "String"], ["protocol", "String"], ["search", "String"]]),
   Node: new Map([["parentElement", "Element"]]),
@@ -125,7 +147,8 @@ export const runtimeGuards = new Set([
   "Set", "Buffer", "Number", "Math", "getSelection", "import:crypto", "import:buffer",
   "HTMLMediaElement", "HTMLVideoElement", "HTMLAudioElement", "Promise", "import:react",
   ...nativeGlobalCalls, ...nativeStaticCalls.keys(), ...nativeConstructors, ...windowMethods,
-  "Intl", "EventTarget", "DOMTokenList", "NodeList", "Headers", "import:mongodb", "import:next/server", "import:next/headers",
+  "Intl", "EventTarget", "DOMTokenList", "NodeList", "Headers", "Attr", "NamedNodeMap", "History", "Location",
+  "location", "history", "Navigator", "navigator", "Clipboard", "DataTransfer", "process", "import:mongodb", "import:next/server", "import:next/headers",
 ]);
 const owners: Partial<Record<RuntimeValue, readonly string[]>> = {
   Document: ["Document", "document"],
@@ -138,6 +161,20 @@ const owners: Partial<Record<RuntimeValue, readonly string[]>> = {
   MediaPromise: ["Promise"],
   FetchPromise: ["fetch", "Promise"],
   TextPromise: ["Response", "Promise"],
+  ElementArray: ["Array", "NodeList", "Element"],
+  ElementEntries: ["Array", "NodeList", "Element"],
+  AttributeList: ["NamedNodeMap"],
+  AttributeArray: ["Array", "NamedNodeMap", "Attr"],
+  Attribute: ["Attr"],
+  Location: ["Location", "location"],
+  History: ["History", "history"],
+  Navigator: ["Navigator", "navigator"],
+  Process: ["process"],
+  ProcessEnv: ["process", "Object"],
+  NullableString: ["String"],
+  ReactEvent: ["import:react"],
+  ReactClipboardEvent: ["import:react"],
+  ReactDragEvent: ["import:react"],
   DateTimeFormat: ["Intl"],
   NextHeadersPromise: ["import:next/headers", "Promise"],
   NextCookiesPromise: ["import:next/headers", "Promise"],
@@ -151,6 +188,8 @@ export type RuntimeProof =
   | { kind: "stateCall"; target: CallReference; argument: RuntimeProof }
   | { kind: "reactState"; values: RuntimeProof[] }
   | { kind: "await"; value: RuntimeProof }
+  | { kind: "arrayFrom"; value: RuntimeProof }
+  | { kind: "collectionItem"; receiver: RuntimeProof; method?: string; entry?: true }
   | { kind: "parameter"; owner: string; slot: number }
   | { kind: "method" | "property"; name: string; receiver: RuntimeProof }
   | { kind: "element"; receiver: RuntimeProof }
@@ -186,6 +225,8 @@ export function createRuntimeResolver(
     if (--budget.remaining < 0) return;
     switch (expression.kind) {
       case "known":
+        if ((expression.value === "ReactEvent" || expression.value === "ReactClipboardEvent" || expression.value === "ReactDragEvent") &&
+          !isExternal(path, "react/jsx-runtime")) return;
         if (supported(expression.value) && (!expression.guard || intact(expression.guard)) &&
           (!expression.source || isExternal(path, expression.source))) return expression.value;
         return;
@@ -200,8 +241,24 @@ export function createRuntimeResolver(
         const receiver = prove(path, expression.receiver, seen, inputs, budget);
         if (!receiver) return;
         const result = expression.kind === "method" ? method(receiver, expression.name)?.result :
-          properties[receiver]?.get(expression.name);
+          receiver === "ProcessEnv" && /^[A-Z_][A-Z0-9_]*$/.test(expression.name) ? "NullableString" : properties[receiver]?.get(expression.name);
         return result && supported(result) ? result : undefined;
+      }
+      case "arrayFrom": {
+        const receiver = prove(path, expression.value, seen, inputs, budget);
+        const result = receiver === "NodeList" ? "ElementArray" : receiver === "AttributeList" ? "AttributeArray" : undefined;
+        return result && supported(result) ? result : undefined;
+      }
+      case "collectionItem": {
+        const receiver = prove(path, expression.receiver, seen, inputs, budget);
+        if (expression.entry) return !expression.method && receiver === "ElementEntries" && supported("Element") ? "Element" : undefined;
+        if (receiver === "NodeList" && expression.method && expression.method !== "forEach") return;
+        if (receiver === "NodeList" || receiver === "ElementArray")
+          return supported("Element") ? "Element" : undefined;
+        if (receiver === "AttributeList" && expression.method) return;
+        if (receiver === "AttributeList" || receiver === "AttributeArray")
+          return supported("Attribute") ? "Attribute" : undefined;
+        return;
       }
       case "await": {
         const result = prove(path, expression.value, seen, inputs, budget);
