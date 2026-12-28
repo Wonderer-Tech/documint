@@ -1,8 +1,8 @@
 import type { CallReference } from "./mongoCallEvidence";
 
 export type RuntimeValue = "Document" | "Window" | "Element" | "Node" | "Selection" | "Range" | "TreeWalker" |
-  "Hash" | "Hmac" | "Buffer" | "Number" | "Set" | "null";
-type RuntimeSource = "crypto" | "node:crypto" | "buffer" | "node:buffer";
+  "Hash" | "Hmac" | "Buffer" | "Number" | "Set" | "MediaElement" | "MediaPromise" | "null";
+type RuntimeSource = "crypto" | "node:crypto" | "buffer" | "node:buffer" | "react";
 
 type Contract = { target: string; result?: RuntimeValue };
 const contract = (type: string, method: string, result?: RuntimeValue): Contract =>
@@ -45,6 +45,8 @@ const contracts = new Map<RuntimeValue, Map<string, Contract>>([
   ["Buffer", new Map([["toString", contract("Buffer.prototype", "toString")]])],
   ["Number", new Map([["toString", contract("Number.prototype", "toString")]])],
   ["Set", new Map([["add", contract("Set.prototype", "add", "Set")]])],
+  ["MediaElement", new Map([["play", contract("HTMLMediaElement", "play", "MediaPromise")]])],
+  ["MediaPromise", new Map([["catch", contract("Promise.prototype", "catch")]])],
 ]);
 
 const properties: Partial<Record<RuntimeValue, ReadonlyMap<string, RuntimeValue>>> = {
@@ -60,6 +62,7 @@ export const runtimePropertyNames = new Set(Object.values(properties).flatMap(ta
 export const runtimeGuards = [
   "Document", "document", "Window", "window", "Element", "HTMLElement", "Node", "Selection", "Range", "TreeWalker",
   "Set", "Buffer", "Number", "Math", "getSelection", "import:crypto", "import:buffer",
+  "HTMLMediaElement", "HTMLVideoElement", "HTMLAudioElement", "Promise", "import:react",
 ];
 const owners: Partial<Record<RuntimeValue, readonly string[]>> = {
   Document: ["Document", "document"],
@@ -68,11 +71,14 @@ const owners: Partial<Record<RuntimeValue, readonly string[]>> = {
   Hash: ["import:crypto"],
   Hmac: ["import:crypto"],
   Buffer: ["Buffer", "import:buffer"],
+  MediaElement: ["HTMLMediaElement", "HTMLVideoElement", "HTMLAudioElement", "HTMLElement", "Element", "Node", "import:react"],
+  MediaPromise: ["Promise"],
 };
 
 export type RuntimeProof =
   | { kind: "known"; value: RuntimeValue; source?: RuntimeSource; guard?: string }
   | { kind: "call"; target: CallReference }
+  | { kind: "parameter"; owner: string; slot: number }
   | { kind: "method" | "property"; name: string; receiver: RuntimeProof }
   | { kind: "element"; receiver: RuntimeProof }
   | { kind: "merge"; left: RuntimeProof; right: RuntimeProof };
@@ -80,14 +86,17 @@ export type RuntimeProof =
 interface RuntimeFunction {
   path: string;
   runtimeResult?: RuntimeProof[];
+  runtimeInputs?: (RuntimeProof | null)[][];
 }
 
 export function createRuntimeResolver(
   resolve: (path: string, target: CallReference) => RuntimeFunction | undefined,
+  resolveLocal: (owner: string) => RuntimeFunction | undefined,
   intact: (name: string) => boolean,
   isExternal: (path: string, source: string) => boolean,
 ) {
   const memo = new Map<RuntimeFunction, RuntimeValue>();
+  const inputMemo = new Map<string, RuntimeValue>();
   const supported = (value: RuntimeValue) => value === "null" || (owners[value] ?? [value]).every(intact);
   function method(value: RuntimeValue, name: string) {
     if (!supported(value) || value === "Window" && name === "getSelection" && !intact("getSelection")) return;
@@ -97,7 +106,7 @@ export function createRuntimeResolver(
     if (!left || !right) return;
     return left === right || right === "null" ? left : left === "null" ? right : undefined;
   }
-  function prove(path: string, expression: RuntimeProof, seen: Set<RuntimeFunction>, budget: { remaining: number }): RuntimeValue | undefined {
+  function prove(path: string, expression: RuntimeProof, seen: Set<RuntimeFunction>, inputs: Set<string>, budget: { remaining: number }): RuntimeValue | undefined {
     if (--budget.remaining < 0) return;
     switch (expression.kind) {
       case "known":
@@ -105,18 +114,38 @@ export function createRuntimeResolver(
           (!expression.source || isExternal(path, expression.source))) return expression.value;
         return;
       case "merge":
-        return merge(prove(path, expression.left, seen, budget), prove(path, expression.right, seen, budget));
+        return merge(prove(path, expression.left, seen, inputs, budget), prove(path, expression.right, seen, inputs, budget));
       case "element": {
-        const receiver = prove(path, expression.receiver, seen, budget);
+        const receiver = prove(path, expression.receiver, seen, inputs, budget);
         return (receiver === "Node" || receiver === "Element") && supported("Element") ? "Element" : undefined;
       }
       case "property":
       case "method": {
-        const receiver = prove(path, expression.receiver, seen, budget);
+        const receiver = prove(path, expression.receiver, seen, inputs, budget);
         if (!receiver) return;
         const result = expression.kind === "method" ? method(receiver, expression.name)?.result :
           properties[receiver]?.get(expression.name);
         return result && supported(result) ? result : undefined;
+      }
+      case "parameter": {
+        const fn = resolveLocal(expression.owner);
+        const calls = fn?.runtimeInputs;
+        if (!fn || !calls?.length) return;
+        const key = JSON.stringify([expression.owner, expression.slot]);
+        const cached = inputMemo.get(key);
+        if (cached) return cached;
+        if (inputs.has(key) || inputs.size >= 32) return;
+        inputs.add(key);
+        let value: RuntimeValue | undefined;
+        for (const [index, args] of calls.entries()) {
+          const argument = args[expression.slot];
+          const next = argument ? prove(fn.path, argument, seen, inputs, budget) : undefined;
+          value = index === 0 ? next : merge(value, next);
+          if (!value) break;
+        }
+        inputs.delete(key);
+        if (value) inputMemo.set(key, value);
+        return value;
       }
       case "call": {
         const fn = resolve(path, expression.target);
@@ -126,7 +155,7 @@ export function createRuntimeResolver(
         seen.add(fn);
         let value: RuntimeValue | undefined;
         for (const [index, returned] of fn.runtimeResult.entries()) {
-          const next = prove(fn.path, returned, seen, budget);
+          const next = prove(fn.path, returned, seen, inputs, budget);
           value = index === 0 ? next : merge(value, next);
           if (!value) break;
         }
@@ -137,7 +166,7 @@ export function createRuntimeResolver(
     }
   }
   return (path: string, expression: RuntimeProof, name: string) => {
-    const receiver = prove(path, expression, new Set(), { remaining: 256 });
+    const receiver = prove(path, expression, new Set(), new Set(), { remaining: 256 });
     return receiver ? method(receiver, name)?.target : undefined;
   };
 }

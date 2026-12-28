@@ -11,7 +11,7 @@ import { VISITOR_KEYS, isNodesEquivalent, isReferenced } from "@babel/types";
 import type * as t from "@babel/types";
 import type { ProjectAnalysis } from "./sourceAnalyzer";
 
-export interface CallFunction { runtimeResult?: RuntimeProof[]; stringResult?: { async: boolean; returns: StringProof[] }; mongoResult?: MongoFunctionEvidence; cachedMongoClient?: boolean; arrayResult?: "sync" | "async"; arrayResultUsesSplit?: boolean; asyncResult?: boolean; serverAction?:boolean; id: string; name: string; path: string; line: number }
+export interface CallFunction { runtimeResult?: RuntimeProof[]; runtimeInputs?: (RuntimeProof | null)[][]; stringResult?: { async: boolean; returns: StringProof[] }; mongoResult?: MongoFunctionEvidence; cachedMongoClient?: boolean; arrayResult?: "sync" | "async"; arrayResultUsesSplit?: boolean; asyncResult?: boolean; serverAction?:boolean; id: string; name: string; path: string; line: number }
 type Reference = CallReference;
 type Value = Reference | { namespace: string };
 export interface JourneyEntry {
@@ -44,7 +44,7 @@ export interface CallFacts {
   mongoDriverWritten?: boolean;
   changedStringIntrinsics?: StringIntrinsic[];
   changedRuntimeRoots?: string[];
-  calls: { runtime?: { receiver: RuntimeProof; method: string }; otherMethod?: string; arrayUse?: ArrayUse; arrayMethod?: string; stringUse?: StringUse; stringMethod?: string; mongo?: { receiver: MongoExpression; method: string; callback?: Reference }; caller: string; target?: Reference; dynamicReceiver?: boolean; receiverKind?: ReceiverOrigin; callResultKind?: CallResultKind; resultCallback?: ResultCallback; render?:boolean; dispatch?:boolean; scheduled?:boolean; range?:CallRange; line: number; column: number }[];
+  calls: { runtime?: { receiver: RuntimeProof; method: string; callback?: Reference }; otherMethod?: string; arrayUse?: ArrayUse; arrayMethod?: string; stringUse?: StringUse; stringMethod?: string; mongo?: { receiver: MongoExpression; method: string; callback?: Reference }; caller: string; target?: Reference; dynamicReceiver?: boolean; receiverKind?: ReceiverOrigin; callResultKind?: CallResultKind; resultCallback?: ResultCallback; render?:boolean; dispatch?:boolean; scheduled?:boolean; range?:CallRange; line: number; column: number }[];
   exports: { name: string; target?: Reference }[];
   stars: string[];
   data?: DataFacts;
@@ -69,7 +69,7 @@ export interface CallGraph {
   entries: JourneyEntry[];
 }
 
-interface Binding { tuple?: { init: t.Node; index: number; scope: Scope }; arrayOwner?: string; actionState?: { call: t.CallExpression; scope: Scope }; data?: string; value?: Value; alias?: { node: t.Node; scope: Scope }; written?: boolean; ambient?: boolean }
+interface Binding { runtimeParameter?: { owner: string; slot: number }; tuple?: { init: t.Node; index: number; scope: Scope }; arrayOwner?: string; actionState?: { call: t.CallExpression; scope: Scope }; data?: string; value?: Value; alias?: { node: t.Node; scope: Scope }; written?: boolean; ambient?: boolean }
 interface Scope { types?: Map<string, boolean>; parent?: Scope; bindings: Map<string, Binding>; variable?: boolean }
 const scopeOf = (parent?: Scope, variable = false): Scope => ({ parent, bindings: new Map(), variable });
 const lineOf = (node: t.Node) => node.loc?.start.line ?? 1;
@@ -176,6 +176,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
   const serverModule=program.directives.some(d=>d.value.value==="use server");
   const forms:{node:t.JSXOpeningElement;scope:Scope;caller:string}[]=[];
   const renders: {caller:string; node:t.JSXOpeningElement; scope:Scope}[]=[];
+  const mediaRefAttachments = new Set<t.Identifier>();
   const jsxHandlers: { node: t.JSXAttribute; scope: Scope }[] = [];
   const domCallbacks = new Map<t.Node, Reference>();
   const receiverWrites: { node: t.Node; scope: Scope; property?: string; contentAssignment?: boolean }[] = [];
@@ -183,7 +184,8 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
   const writes: { name: string; scope: Scope }[] = [];
   const stars: string[] = [];
   const candidates: { name:string; node:t.Node; scope:Scope; binding:Binding }[] = [];
-  const reads: { name:string; scope:Scope; owner:string; arrayLocal?:boolean }[] = [];
+  const reads: { name:string; scope:Scope; owner:string; arrayLocal?:boolean;
+    directCall?: t.CallExpression | t.OptionalCallExpression; refUse?: "attach" | "current" | "syntax" }[] = [];
   const candidate = (name:string,node:t.Node,scope:Scope,binding:Binding) => {
     if (scope !== root || program.sourceType === "module") candidates.push({name,node,scope,binding});
   };
@@ -248,6 +250,16 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     if (node.type === "IfStatement") earlyElementGuard(node, parent, scope);
     if (node.type === "ConditionalExpression" || node.type === "IfStatement" || node.type === "LogicalExpression")
       recordStringGuard(node, scope);
+    if (node.type === "JSXOpeningElement" && node.name.type === "JSXIdentifier" &&
+      ["video", "audio"].includes(node.name.name) && !node.attributes.some(attr => attr.type === "JSXSpreadAttribute")) {
+      const refs = node.attributes.filter(attr => attr.type === "JSXAttribute" && attr.name.type === "JSXIdentifier" &&
+        attr.name.name === "ref");
+      if (refs.length === 1 && refs[0].type === "JSXAttribute") {
+        const value = refs[0].value;
+        if (value?.type === "JSXExpressionContainer" && value.expression.type === "Identifier")
+          mediaRefAttachments.add(value.expression);
+      }
+    }
     if (isFunction(node)) {
       const id = functionId(node, parent);
       if(node.async){
@@ -280,7 +292,10 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
         const names = patternNames(param);
         const targets = names.map(name => {
           const target = data.declaration(param, id, name, "parameter");
-          bind(parameters, name, { data: target });
+          bind(parameters, name, {
+            data: target,
+            ...(param.type === "Identifier" ? { runtimeParameter: { owner: id, slot: slots.length } } : {}),
+          });
           return target;
         });
         if (param.type === "RestElement") rest = slots.length;
@@ -324,11 +339,19 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       const method = member ? propertyName(parent.property, parent.computed) : undefined;
       const arrayLocal = parent.type === "ReturnStatement" ||
         method !== undefined && (arrayNames.has(method) || ["length", "shift", "unshift"].includes(method));
-      reads.push({name:node.name,scope,owner:caller,arrayLocal});
+      const directCall = (parent.type === "CallExpression" || parent.type === "OptionalCallExpression") &&
+        parent.callee === node ? parent : undefined;
+      const refUse = mediaRefAttachments.has(node) ? "attach" : method === "current" ? "current" : undefined;
+      reads.push({name:node.name,scope,owner:caller,arrayLocal,directCall,refUse});
     }
     // JSX components are identifier references, including namespace/member
     // roots. Treat all JSX names conservatively as reads.
-    if (node.type === "JSXIdentifier") reads.push({name:node.name,scope,owner:caller});
+    if (node.type === "JSXIdentifier") {
+      const hostTag = (parent?.type === "JSXOpeningElement" || parent?.type === "JSXClosingElement") &&
+        parent.name === node && /^[a-z]/.test(node.name);
+      const attribute = parent?.type === "JSXAttribute" && parent.name === node;
+      reads.push({ name: node.name, scope, owner: caller, refUse: hostTag || attribute ? "syntax" : undefined });
+    }
     if (node.type === "ImportDeclaration") {
       for (const spec of node.specifiers) {
         const isDb = node.source.value === "mongodb" && spec.type === "ImportSpecifier" && nameOf(spec.imported) === "Db";
@@ -866,11 +889,22 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
   }
   const referenced = new Set<Binding>();
   const escapingArrays = new Set<Binding>();
+  const escapedFunctions = new Set<string>();
+  const directRuntimeCalls = new Map<string, { node: t.CallExpression | t.OptionalCallExpression; scope: Scope }[]>();
   for (const read of reads) {
     const binding = lookup(read.scope, read.name);
     if (!binding) continue;
     referenced.add(binding);
     if (binding.arrayOwner && (read.owner !== binding.arrayOwner || !read.arrayLocal)) escapingArrays.add(binding);
+    if (!binding.value || !("id" in binding.value)) continue;
+    const id = binding.value.id;
+    if (!read.directCall || binding.written) {
+      escapedFunctions.add(id);
+      continue;
+    }
+    const uses = directRuntimeCalls.get(id) ?? [];
+    uses.push({ node: read.directCall, scope: read.scope });
+    directRuntimeCalls.set(id, uses);
   }
   const exportedIds = new Set(exports.flatMap(e=>e.target&&"id" in e.target?[e.target.id]:[]));
   const unused:DeadSite[] = [];
@@ -1026,6 +1060,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     if (imported === "mongodb") return "import:mongodb";
     if (imported === "crypto" || imported === "node:crypto") return "import:crypto";
     if (imported === "buffer" || imported === "node:buffer") return "import:buffer";
+    if (imported === "react") return "import:react";
     if (binding.alias) return intrinsicWriteRoot(binding.alias.node, binding.alias.scope, depth + 1);
   }
   const writtenIntrinsics = new Set(receiverWrites.map(({ node, scope, property }) => {
@@ -1439,6 +1474,41 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     const receiver = runtimeProof(left.object, scope, depth + 1);
     return receiver && { kind: "element", receiver };
   }
+  const attachedMediaRefs = new Set<Binding>();
+  const escapedMediaRefs = new Set<Binding>();
+  function refCurrent(node: t.Node, scope: Scope) {
+    if (!memberNode(node) || propertyName(node.property, node.computed) !== "current") return;
+    const receiver = unwrap(node.object);
+    return receiver.type === "Identifier" ? lookup(scope, receiver.name) : undefined;
+  }
+  if (mediaRefAttachments.size) {
+    for (const read of reads) {
+      if (read.refUse !== "attach") continue;
+      const binding = lookup(read.scope, read.name);
+      if (binding?.alias) attachedMediaRefs.add(binding);
+    }
+    for (const read of reads) {
+      if (read.refUse) continue;
+      const binding = lookup(read.scope, read.name);
+      if (binding && attachedMediaRefs.has(binding)) escapedMediaRefs.add(binding);
+    }
+    const ignoreReceiverWrites = new Set<Binding>();
+    for (const { node, scope } of receiverWrites) {
+      const receiver = originOf(node, scope, 0, false, ignoreReceiverWrites);
+      const binding = receiver && refCurrent(receiver.node, receiver.scope);
+      if (binding && attachedMediaRefs.has(binding)) escapedMediaRefs.add(binding);
+    }
+  }
+  function provenMediaRef(node: t.Node, scope: Scope): boolean {
+    const binding = refCurrent(node, scope);
+    if (!binding?.alias || binding.written || modifiedReceivers.has(binding) ||
+      !attachedMediaRefs.has(binding) || escapedMediaRefs.has(binding)) return false;
+    const { node: init, scope: aliasScope } = binding.alias;
+    if (init.type !== "CallExpression" || init.arguments.length !== 1 || init.arguments[0].type !== "NullLiteral") return false;
+    const hook = reference(init.callee, aliasScope);
+    return !!hook && "source" in hook && hook.source === "react" && hook.name === "useRef";
+  }
+  const runtimeInputOwners = new Set<string>();
   function runtimeProof(node: t.Node, scope: Scope, depth = 0): RuntimeProof | undefined {
     if (unsafe || depth >= 16) return;
     node = unwrap(node);
@@ -1446,6 +1516,13 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     const origin = originOf(node, scope, 0, false, modifiedRuntimeReceivers);
     if (!origin) return;
     ({ node, scope } = origin);
+    if (node.type === "Identifier") {
+      const parameter = lookup(scope, node.name)?.runtimeParameter;
+      if (parameter) {
+        runtimeInputOwners.add(parameter.owner);
+        return { kind: "parameter", ...parameter };
+      }
+    }
     if (node.type === "Identifier" && node.name === "document" && global("document", scope)) return { kind: "known", value: "Document" };
     if (native(node, scope, "window")) return { kind: "known", value: "Window" };
     if (node.type === "NullLiteral") return { kind: "known", value: "null" };
@@ -1458,6 +1535,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       return left && right && { kind: "merge", left, right };
     }
     if (memberNode(node)) {
+      if (provenMediaRef(node, scope)) return { kind: "known", value: "MediaElement", source: "react" };
       const name = propertyName(node.property, node.computed);
       if (!name || !runtimePropertyNames.has(name)) return;
       const receiver = runtimeProof(node.object, scope, depth + 1);
@@ -1533,7 +1611,9 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     const array = !target && method ? arrayUse(node, scope, method) : undefined;
     const receiver = !target && method && runtimeMethodNames.has(method) && memberNode(callee)
       ? runtimeProof(callee.object, scope) : undefined;
-    return { caller, target, ...(receiver && method ? { runtime: { receiver, method } } : {}),
+    const runtimeCallback = receiver && method === "catch" && node.arguments[0]
+      ? reference(node.arguments[0], scope) : undefined;
+    return { caller, target, ...(receiver && method ? { runtime: { receiver, method, callback: runtimeCallback } } : {}),
       ...(category === "other" ? { otherMethod: method && otherMethodNames.has(method) ? method : "Other methods" } : {}), ...(text ? { stringUse: text } : {}), ...(array ? { arrayUse: array } : {}),
       ...(category === "arrayNamed" && method ? { arrayMethod: method } : {}),
       ...(category === "stringNamed" && method ? { stringMethod: method } : {}), ...(mongo ? { mongo } : {}), ...(callback ? { resultCallback: callback } : {}),
@@ -1542,6 +1622,15 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       column: (node.loc?.start.column ?? 0) + 1, range: callRange(node), ...(dispatch ? { dispatch: true } : {}),
       ...(scheduled ? { scheduled: true } : {}) };
   });
+  // Only named declarations whose value never escapes and whose binding is
+  // stable can be specialized from the complete set of direct local calls.
+  const closedRuntimeFunctions = new Set(unsafe || sloppyScript ? [] : candidates.flatMap(c => {
+    const binding = c.binding;
+    return c.node.type === "FunctionDeclaration" && c.scope.bindings.get(c.name) === binding &&
+      !binding.written && binding.value && "id" in binding.value &&
+      !exportedIds.has(binding.value.id) && !escapedFunctions.has(binding.value.id)
+      ? [binding.value.id] : [];
+  }));
   const promiseIntact = !unsafe && intrinsicIntact("Promise");
   const arrayIntact = !unsafe && intrinsicIntact("Array");
   for (const fn of functions) {
@@ -1570,6 +1659,21 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       return value ?? undefined;
     });
     if (proofs.every(proof => proof !== undefined) && arrayIntact) fn.mongoResult = { async, returns: proofs };
+  }
+  const runtimeFunctions = new Map(functions.filter(fn => closedRuntimeFunctions.has(fn.id)).map(fn => [fn.id, fn]));
+  // Argument proofs may discover a parameter from another enclosing helper.
+  for (const owner of runtimeInputOwners) {
+    const fn = runtimeFunctions.get(owner);
+    const invocations = fn && directRuntimeCalls.get(owner);
+    if (!fn || !invocations?.length) continue;
+    fn.runtimeInputs = invocations.map(({ node, scope }) => {
+      const args: (RuntimeProof | null)[] = [];
+      for (const argument of node.arguments) {
+        if (argument.type === "SpreadElement" || argument.type === "ArgumentPlaceholder") break;
+        args.push(runtimeProof(argument, scope) ?? null);
+      }
+      return args;
+    });
   }
   const changedStringIntrinsics = stringIntrinsics.filter(name => !intrinsicIntact(name) || globalDomWrites.has(name));
   const documentWritten = receiverWrites.some(({ node, scope, property }) =>
@@ -1670,7 +1774,7 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
   const runtimeTarget = createRuntimeResolver((path, target) => {
     const id = resolved(path, target);
     return id ? functionsById.get(id) : undefined;
-  }, name => !changedRuntime.has(name), (path, source) => !project.aliases?.[JSON.stringify([path, source])]);
+  }, owner => functionsById.get(owner), name => !changedRuntime.has(name), (path, source) => !project.aliases?.[JSON.stringify([path, source])]);
   for (const [path, file] of files) for (const call of file.callFacts!.calls) {
     let to = resolved(path, call.target);
     let scheduled = call.scheduled;
@@ -1734,7 +1838,11 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
     }
     if (!to && call.runtime) {
       const target = runtimeTarget(path, call.runtime.receiver, call.runtime.method);
-      if (target) {
+      if (target === "Promise.prototype.catch" && call.runtime.callback) {
+        to = resolved(path, call.runtime.callback);
+        scheduled = !!to;
+      }
+      if (target && !to) {
         runtimeCallSites[site] = evidence(target);
         continue;
       }

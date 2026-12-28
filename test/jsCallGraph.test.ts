@@ -582,3 +582,68 @@ test("exact Node factory bindings, Math and fresh Sets preserve receiver identit
     "Set.prototype.add", "Number.prototype.toString", "node:crypto.Hash.digest", "node:crypto.Hash.update",
   ]);
 });
+
+test("DOM argument evidence crosses closed helpers but stops at unknown and escaped calls", () => {
+  const graph = analyze({ "app.ts": `
+    function selected(input: Range) {
+      const node = input.commonAncestorContainer;
+      return node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    }
+    function toolbar(input: Range) { return selected(input)?.closest("a")?.getAttribute("rel"); }
+    function maybe(input: Range) { return input.startContainer.parentElement?.closest("a"); }
+    function escaped(input: Range) { return input.startContainer.parentElement?.closest("a"); }
+    function spread(input: Range) { return input.startContainer.parentElement?.closest("a"); }
+    export function exposed(input: Range) { return input.startContainer.parentElement?.closest("a"); }
+    export function remember(unknown: Range) {
+      const range = window.getSelection()?.getRangeAt(0);
+      if (!range) return;
+      toolbar(range);
+      maybe(range);
+      maybe(unknown);
+      escaped(range);
+      publish(escaped);
+      spread(...args);
+      exposed(range);
+    }
+  ` });
+  const sites = Object.values(graph.runtimeCallSites ?? {}).filter(site => site.target.startsWith("Element."));
+  assert.deepEqual(sites.map(site => [site.line, site.target]), [
+    [6, "Element.getAttribute"], [6, "Element.closest"],
+  ]);
+});
+
+test("a genuine React host media ref links the play rejection callback", () => {
+  const graph = analyze({ "video.tsx": `
+    import { useRef } from "react";
+    function rejected() {}
+    function unknown() {}
+    export function Video() {
+      const video = useRef<HTMLVideoElement>(null);
+      video.current?.play().catch(rejected);
+      return <video ref={video} />;
+    }
+    export function Custom() {
+      const video = useRef<HTMLVideoElement>(null);
+      video.current?.play().catch(unknown);
+      return <Player ref={video} />;
+    }
+    export function Replaced() {
+      const video = useRef<HTMLVideoElement>(null);
+      const instance = video.current;
+      instance.play = alternative;
+      video.current?.play().catch(unknown);
+      return <video ref={video} />;
+    }
+    export function Escaped() {
+      const video = useRef<HTMLVideoElement>(null);
+      publish(video);
+      video.current?.play().catch(unknown);
+      return <video ref={video} />;
+    }
+  ` });
+  const scheduled = graph.edges.filter(edge => edge.sites.some(site => site.scheduled));
+  assert.deepEqual(scheduled.map(edge => graph.functions.find(fn => fn.id === edge.to)?.name), ["rejected"]);
+  assert.deepEqual(Object.values(graph.runtimeCallSites ?? {}).map(site => [site.line, site.target]), [
+    [7, "HTMLMediaElement.play"],
+  ]);
+});
