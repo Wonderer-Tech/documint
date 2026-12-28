@@ -612,6 +612,78 @@ test("DOM argument evidence crosses closed helpers but stops at unknown and esca
   ]);
 });
 
+function analyzeReactStateField({ seed = "", patch = "", extra = "", body = "", imports = {} }: {
+  seed?: string; patch?: string; extra?: string; body?: string; imports?: Record<string, string>;
+} = {}) {
+  return analyze({ ...imports, "editor.tsx": `
+    import { useState, useEffect } from "react";
+    function ensureFrame(input: HTMLImageElement) {
+      const parent = input.closest("figure");
+      if (parent) return parent;
+      const frame = document.createElement("div");
+      frame.className = "crop";
+      return frame;
+    }
+    export function Editor(unknown: any) {
+      const [selected, setSelected] = useState(null);
+      useEffect(() => {}, [selected]);
+      function select(input: unknown) {
+        if (!(input instanceof HTMLImageElement)) return;
+        setSelected({ element: input, caption: "" });
+        ${seed}
+      }
+      function update(next: object) {
+        if (!selected) return;
+        const updated = { ...selected, ...next };
+        const { element } = updated;
+        element.alt = "Description";
+        ${body}
+        ensureFrame(element).replaceWith(document.createElement("figure"));
+        setSelected(updated);
+      }
+      update({ title: "title" });
+      update({ caption: "caption" });
+      ${patch}
+      ensureFrame(unknown).replaceWith(unknown);
+      ${extra}
+      return <button onClick={select} />;
+    }
+  ` });
+}
+
+test("a React state field preserves DOM evidence through closed object-spread updates", () => {
+  const graph = analyzeReactStateField();
+  const sites = Object.values(graph.runtimeCallSites ?? {}).filter(site => site.target === "Element.replaceWith");
+  assert.deepEqual(sites.map(site => [site.path, site.line]), [["editor.tsx", 24]]);
+  assert.equal(Object.values(graph.unresolvedOtherSites ?? {}).filter(method => method === "replaceWith").length, 1);
+});
+
+test("state receiver evidence stops when a write or escape makes field provenance uncertain", () => {
+  const changes = [
+    { seed: "setSelected({ element: unknown });" },
+    { patch: "update({ element: unknown });" },
+    { patch: "update({ ...unknown });" },
+    { patch: 'update({ ["element"]: unknown });' },
+    { patch: "publish(update);" },
+    { extra: "publish(setSelected);" },
+    { extra: "publish(selected);" },
+    { extra: "selected.element = unknown;" },
+    { extra: 'Object.defineProperty(selected.element, "closest", unknown);' },
+    { extra: "function change() { const { element } = selected; element.replaceWith = unknown; }" },
+    { extra: "function change() { let { element } = selected; element.replaceWith = unknown; }" },
+    { body: "element.closest = unknown;" },
+    { imports: {
+      "tsconfig.json": '{"compilerOptions":{"paths":{"react":["./other.ts"]}}}',
+      "other.ts": "export function useState(initial) { return somethingElse; }",
+    } },
+  ];
+  for (const change of changes) {
+    const graph = analyzeReactStateField(change);
+    assert.ok(!Object.values(graph.runtimeCallSites ?? {}).some(site => site.target === "Element.replaceWith"),
+      JSON.stringify(change));
+  }
+});
+
 test("a genuine React host media ref links the play rejection callback", () => {
   const graph = analyze({ "video.tsx": `
     import { useRef } from "react";

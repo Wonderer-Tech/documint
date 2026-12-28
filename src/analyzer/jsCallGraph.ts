@@ -69,7 +69,19 @@ export interface CallGraph {
   entries: JourneyEntry[];
 }
 
-interface Binding { runtimeParameter?: { owner: string; slot: number }; tuple?: { init: t.Node; index: number; scope: Scope }; arrayOwner?: string; actionState?: { call: t.CallExpression; scope: Scope }; data?: string; value?: Value; alias?: { node: t.Node; scope: Scope }; written?: boolean; ambient?: boolean }
+interface Binding {
+  runtimeParameter?: { owner: string; slot: number };
+  reactState?: { call: t.CallExpression; scope: Scope; setter: string };
+  fieldAlias?: { node: t.Node; scope: Scope; name: string };
+  tuple?: { init: t.Node; index: number; scope: Scope };
+  arrayOwner?: string;
+  actionState?: { call: t.CallExpression; scope: Scope };
+  data?: string;
+  value?: Value;
+  alias?: { node: t.Node; scope: Scope };
+  written?: boolean;
+  ambient?: boolean;
+}
 interface Scope { types?: Map<string, boolean>; parent?: Scope; bindings: Map<string, Binding>; variable?: boolean }
 const scopeOf = (parent?: Scope, variable = false): Scope => ({ parent, bindings: new Map(), variable });
 const lineOf = (node: t.Node) => node.loc?.start.line ?? 1;
@@ -185,6 +197,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
   const stars: string[] = [];
   const candidates: { name:string; node:t.Node; scope:Scope; binding:Binding }[] = [];
   const reads: { name:string; scope:Scope; owner:string; arrayLocal?:boolean;
+    node?: t.Identifier; parent?: t.Node; grandparent?: t.Node;
     directCall?: t.CallExpression | t.OptionalCallExpression; refUse?: "attach" | "current" | "syntax" }[] = [];
   const candidate = (name:string,node:t.Node,scope:Scope,binding:Binding) => {
     if (scope !== root || program.sourceType === "module") candidates.push({name,node,scope,binding});
@@ -245,7 +258,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       });
     }
   }
-  function visit(node: t.Node, scope: Scope, caller: string, parent?: t.Node): void {
+  function visit(node: t.Node, scope: Scope, caller: string, parent?: t.Node, grandparent?: t.Node): void {
     security.observe(node,scope,caller,parent);
     if (node.type === "IfStatement") earlyElementGuard(node, parent, scope);
     if (node.type === "ConditionalExpression" || node.type === "IfStatement" || node.type === "LogicalExpression")
@@ -342,7 +355,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       const directCall = (parent.type === "CallExpression" || parent.type === "OptionalCallExpression") &&
         parent.callee === node ? parent : undefined;
       const refUse = mediaRefAttachments.has(node) ? "attach" : method === "current" ? "current" : undefined;
-      reads.push({name:node.name,scope,owner:caller,arrayLocal,directCall,refUse});
+      reads.push({name:node.name,scope,owner:caller,node,parent,grandparent,arrayLocal,directCall,refUse});
     }
     // JSX components are identifier references, including namespace/member
     // roots. Treat all JSX names conservatively as reads.
@@ -391,6 +404,20 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
           }
           if (node.kind === "const" && dispatch?.name === name && init?.type === "CallExpression") {
             binding.actionState = { call: init, scope };
+          }
+          if (node.kind === "const" && scope !== root && dispatch && decl.id.type === "ArrayPattern" &&
+            decl.id.elements.length === 2 && decl.id.elements[0]?.type === "Identifier" &&
+            decl.id.elements[0].name === name && init?.type === "CallExpression" &&
+            init.arguments.length === 1 && init.arguments[0].type === "NullLiteral") {
+            binding.reactState = { call: init, scope, setter: dispatch.name };
+          }
+          if (node.kind === "const" && init && decl.id.type === "ObjectPattern") {
+            const field = decl.id.properties.find(p => p.type === "ObjectProperty" &&
+              !p.computed && p.value.type === "Identifier" && p.value.name === name);
+            if (field?.type === "ObjectProperty") {
+              const key = propertyName(field.key, false);
+              if (key) binding.fieldAlias = { node: init, scope, name: key };
+            }
           }
           bind(target, name, binding);
           const alias = decl.id.type === "Identifier" ? receiverAlias(init) : undefined;
@@ -468,7 +495,8 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       for (const name of patternNames(target)) writes.push({ name, scope });
       if (target.type === "MemberExpression" || target.type === "OptionalMemberExpression") {
         const property = propertyName(target.property, target.computed);
-        const contentAssignment = node.type === "AssignmentExpression" && node.operator === "=" && property === "innerHTML";
+        const contentAssignment = node.type === "AssignmentExpression" && node.operator === "=" &&
+          property !== undefined && ["innerHTML", "className", "alt", "title"].includes(property);
         receiverWrites.push({ node: target.object, scope, property, contentAssignment });
       }
     }
@@ -485,7 +513,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       pending.push({ caller, node, scope });
       data.call(node, scope, caller);
     }
-    for (const child of children(node)) visit(child, scope, caller, node);
+    for (const child of children(node)) visit(child, scope, caller, node, parent);
   }
   visit(program, root, moduleId);
   for (const write of writes) {
@@ -1016,7 +1044,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     return modified;
   }
   const modifiedReceivers = changedReceivers();
-  // Assigning markup replaces children and preserves the receiver's DOM interface.
+  // Assigning ordinary DOM attributes or markup preserves the receiver's interface.
   const modifiedRuntimeReceivers = receiverWrites.some(write => write.contentAssignment) ? changedReceivers(true) : modifiedReceivers;
   const promiseMethods = new Set(["then", "catch", "finally"]);
   const runtimeCallbacks = new Set(["setTimeout", "setInterval", "queueMicrotask", "requestAnimationFrame"]);
@@ -1508,6 +1536,173 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     const hook = reference(init.callee, aliasScope);
     return !!hook && "source" in hook && hook.source === "react" && hook.name === "useRef";
   }
+  // Only named declarations whose value never escapes and whose binding is
+  // stable can be specialized from the complete set of direct local calls.
+  const closedRuntimeFunctions = new Set(unsafe || sloppyScript ? [] : candidates.flatMap(c => {
+    const binding = c.binding;
+    return c.node.type === "FunctionDeclaration" && c.scope.bindings.get(c.name) === binding &&
+      !binding.written && binding.value && "id" in binding.value &&
+      !exportedIds.has(binding.value.id) && !escapedFunctions.has(binding.value.id)
+      ? [binding.value.id] : [];
+  }));
+  const stateFieldProofs = new Map<Binding, Map<string, RuntimeProof | undefined>>();
+  let bindingReads: Map<Binding, typeof reads> | undefined;
+  function usesOf(binding: Binding) {
+    if (!bindingReads) {
+      bindingReads = new Map();
+      for (const read of reads) {
+        const owner = lookup(read.scope, read.name);
+        if (!owner) continue;
+        const uses = bindingReads.get(owner) ?? [];
+        uses.push(read);
+        bindingReads.set(owner, uses);
+      }
+    }
+    return bindingReads.get(binding) ?? [];
+  }
+  function identifierBinding(node: t.Node | null | undefined, scope: Scope) {
+    return node?.type === "Identifier" ? lookup(scope, node.name) : undefined;
+  }
+  function reactHook(node: t.Node, scope: Scope, name: string) {
+    const hook = reference(node, scope);
+    return !!hook && "source" in hook && hook.source === "react" && hook.name === name;
+  }
+  function recordKey(node: t.ObjectMember) {
+    if (node.type !== "ObjectProperty" || node.computed) return;
+    const key = propertyName(node.key, false);
+    if (key !== "__proto__") return key;
+  }
+  function inertPatch(node: t.Node, scope: Scope, field: string) {
+    const parameter = identifierBinding(node, scope);
+    const slot = parameter?.runtimeParameter;
+    if (!parameter || !slot || parameter.written || modifiedReceivers.has(parameter) ||
+      !closedRuntimeFunctions.has(slot.owner) || !usesOf(parameter).every(read =>
+        read.parent?.type === "SpreadElement" && read.grandparent?.type === "ObjectExpression")) return false;
+    const invocations = directRuntimeCalls.get(slot.owner);
+    return !!invocations?.length && invocations.every(({ node: call }) => {
+      const argument = call.arguments[slot.slot];
+      if (call.arguments.slice(0, slot.slot).some(arg => arg.type === "SpreadElement" || arg.type === "ArgumentPlaceholder")) return false;
+      if (!argument || argument.type === "SpreadElement" || argument.type === "ArgumentPlaceholder") return false;
+      const patch = unwrap(argument);
+      return patch.type === "ObjectExpression" && patch.properties.every(property => {
+        if (property.type === "SpreadElement") return false;
+        const name = recordKey(property);
+        return name !== undefined && name !== field;
+      });
+    });
+  }
+  function safeRecordUse(read: typeof reads[number]) {
+    const { node, parent, grandparent, scope } = read;
+    if (!parent || !node) return false;
+    if (memberNode(parent) && parent.object === node)
+      return propertyName(parent.property, parent.computed) !== undefined &&
+        (!grandparent || !callNode(grandparent) || grandparent.callee !== parent) &&
+        !(grandparent?.type === "TaggedTemplateExpression" && grandparent.tag === parent);
+    if (parent.type === "VariableDeclarator" && parent.init === node && parent.id.type === "ObjectPattern" &&
+      grandparent?.type === "VariableDeclaration" && grandparent.kind === "const")
+      return parent.id.properties.every(property =>
+        property.type === "ObjectProperty" && !property.computed && property.value.type === "Identifier");
+    if (parent.type === "UnaryExpression" && parent.operator === "!") return true;
+    if (parent.type === "LogicalExpression" && parent.operator === "&&" && parent.left === node ||
+      (parent.type === "IfStatement" || parent.type === "ConditionalExpression") && parent.test === node) return true;
+    return parent.type === "ArrayExpression" && !!grandparent && callNode(grandparent) &&
+      grandparent.arguments[1] === parent && reactHook(grandparent.callee, scope, "useEffect");
+  }
+  // Follow a field only when every state write seeds a provable value or
+  // copies the field from the previous snapshot. Check spread precedence
+  // against the actual patch arguments, since a TS type cannot exclude keys.
+  function stateField(state: Binding, field: string, depth: number): RuntimeProof | undefined {
+    const hook = state.reactState;
+    if (!hook || state.written || modifiedReceivers.has(state) || !reactHook(hook.call.callee, hook.scope, "useState")) return;
+    const setter = lookup(hook.scope, hook.setter);
+    if (!setter || setter === state || setter.written || modifiedReceivers.has(setter)) return;
+    const fields = stateFieldProofs.get(state) ?? new Map<string, RuntimeProof | undefined>();
+    stateFieldProofs.set(state, fields);
+    if (fields.has(field)) return fields.get(field);
+    fields.set(field, undefined);
+    const preserved = new Set<t.SpreadElement>();
+    const copies = new Set<Binding>();
+    const roots: RuntimeProof[] = [];
+    const writes = usesOf(setter);
+    for (const { directCall, scope } of writes) {
+      if (!directCall || directCall.arguments.length !== 1) return;
+      const argument = unwrap(directCall.arguments[0]);
+      if (argument.type === "NullLiteral") continue;
+      const copy = identifierBinding(argument, scope);
+      const alias = copy?.alias;
+      if (copy && (!alias || copy.written || modifiedReceivers.has(copy) ||
+        !usesOf(copy).every(read => read.parent === directCall || safeRecordUse(read)))) return;
+      const record = alias?.node ?? argument;
+      const recordScope = alias?.scope ?? scope;
+      if (record.type !== "ObjectExpression") return;
+      if (copy) copies.add(copy);
+      let seeded = false;
+      for (const property of record.properties) {
+        if (property.type === "SpreadElement") {
+          const from = unwrap(property.argument);
+          if (identifierBinding(from, recordScope) === state) {
+            preserved.add(property);
+            seeded = true;
+          } else if (!inertPatch(from, recordScope, field)) return;
+        } else {
+          const key = recordKey(property);
+          if (key === undefined || property.type !== "ObjectProperty") return;
+          if (key !== field) continue;
+          const receiver = unwrap(property.value);
+          const binding = identifierBinding(receiver, recordScope);
+          if (binding && modifiedRuntimeReceivers.has(binding)) return;
+          const proof = runtimeProof(receiver, recordScope, depth + 1);
+          if (!proof) return;
+          roots.push(proof);
+          seeded = true;
+        }
+      }
+      if (!seeded) return;
+    }
+    if (!roots.length || !usesOf(state).every(read =>
+      read.parent?.type === "SpreadElement" && preserved.has(read.parent) || safeRecordUse(read))) return;
+
+    const isField = (node: t.Node, scope: Scope) => {
+      let record: t.Node;
+      let key: string | undefined;
+      if (memberNode(node)) {
+        record = unwrap(node.object);
+        key = propertyName(node.property, node.computed);
+      } else {
+        const alias = identifierBinding(node, scope)?.fieldAlias;
+        if (!alias) return false;
+        record = unwrap(alias.node);
+        key = alias.name;
+        scope = alias.scope;
+      }
+      const binding = identifierBinding(record, scope);
+      return !!binding && (binding === state || copies.has(binding)) && (key === undefined || key === field);
+    };
+    // Member and destructuring aliases refer to the same element. A method
+    // write through any of them invalidates the native receiver evidence.
+    if (receiverWrites.some(({ node, scope, contentAssignment }) => {
+      if (contentAssignment) return false;
+      const origin = originOf(node, scope, 0, false, new Set<Binding>());
+      return !!origin && isField(origin.node, origin.scope);
+    })) return;
+
+    const proof: RuntimeProof = { kind: "reactState", values: roots };
+    fields.set(field, proof);
+    return proof;
+  }
+  function runtimeStateField(node: t.Node, scope: Scope, field: string, depth: number): RuntimeProof | undefined {
+    if (sloppyScript || depth >= 16) return;
+    const binding = identifierBinding(unwrap(node), scope);
+    if (!binding || binding.written || modifiedReceivers.has(binding)) return;
+    if (binding.reactState) return stateField(binding, field, depth);
+    const alias = binding.alias;
+    if (alias?.node.type !== "ObjectExpression") return;
+    const [first, ...patches] = alias.node.properties;
+    if (first?.type !== "SpreadElement" || !patches.every(patch =>
+      patch.type === "SpreadElement" && inertPatch(unwrap(patch.argument), alias.scope, field))) return;
+    const state = identifierBinding(unwrap(first.argument), alias.scope);
+    return state?.reactState ? stateField(state, field, depth) : undefined;
+  }
   const runtimeInputOwners = new Set<string>();
   function runtimeProof(node: t.Node, scope: Scope, depth = 0): RuntimeProof | undefined {
     if (unsafe || depth >= 16) return;
@@ -1517,7 +1712,11 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     if (!origin) return;
     ({ node, scope } = origin);
     if (node.type === "Identifier") {
-      const parameter = lookup(scope, node.name)?.runtimeParameter;
+      const binding = lookup(scope, node.name);
+      const field = binding?.fieldAlias;
+      const state = field && runtimeStateField(field.node, field.scope, field.name, depth + 1);
+      if (state) return state;
+      const parameter = binding?.runtimeParameter;
       if (parameter) {
         runtimeInputOwners.add(parameter.owner);
         return { kind: "parameter", ...parameter };
@@ -1537,7 +1736,10 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     if (memberNode(node)) {
       if (provenMediaRef(node, scope)) return { kind: "known", value: "MediaElement", source: "react" };
       const name = propertyName(node.property, node.computed);
-      if (!name || !runtimePropertyNames.has(name)) return;
+      if (!name) return;
+      const state = runtimeStateField(node.object, scope, name, depth + 1);
+      if (state) return state;
+      if (!runtimePropertyNames.has(name)) return;
       const receiver = runtimeProof(node.object, scope, depth + 1);
       return receiver && { kind: "property", name, receiver };
     }
@@ -1549,6 +1751,12 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
         const result = target.name === "createHash" ? "Hash" : target.name === "createHmac" ? "Hmac" :
           target.name === "pbkdf2Sync" ? "Buffer" : undefined;
         if (result) return { kind: "known", value: result, source: target.source, guard: "import:crypto" };
+      }
+      const argument = node.arguments[0];
+      if ("id" in target && closedRuntimeFunctions.has(target.id) && node.arguments.length === 1 &&
+        argument.type !== "SpreadElement" && argument.type !== "ArgumentPlaceholder") {
+        const proof = runtimeProof(argument, scope, depth + 1);
+        if (proof?.kind === "reactState") return { kind: "stateCall", target, argument: proof };
       }
       return { kind: "call", target };
     }
@@ -1622,15 +1830,6 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       column: (node.loc?.start.column ?? 0) + 1, range: callRange(node), ...(dispatch ? { dispatch: true } : {}),
       ...(scheduled ? { scheduled: true } : {}) };
   });
-  // Only named declarations whose value never escapes and whose binding is
-  // stable can be specialized from the complete set of direct local calls.
-  const closedRuntimeFunctions = new Set(unsafe || sloppyScript ? [] : candidates.flatMap(c => {
-    const binding = c.binding;
-    return c.node.type === "FunctionDeclaration" && c.scope.bindings.get(c.name) === binding &&
-      !binding.written && binding.value && "id" in binding.value &&
-      !exportedIds.has(binding.value.id) && !escapedFunctions.has(binding.value.id)
-      ? [binding.value.id] : [];
-  }));
   const promiseIntact = !unsafe && intrinsicIntact("Promise");
   const arrayIntact = !unsafe && intrinsicIntact("Array");
   for (const fn of functions) {

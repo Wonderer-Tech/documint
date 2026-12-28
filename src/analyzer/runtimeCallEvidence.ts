@@ -78,12 +78,15 @@ const owners: Partial<Record<RuntimeValue, readonly string[]>> = {
 export type RuntimeProof =
   | { kind: "known"; value: RuntimeValue; source?: RuntimeSource; guard?: string }
   | { kind: "call"; target: CallReference }
+  | { kind: "stateCall"; target: CallReference; argument: RuntimeProof }
+  | { kind: "reactState"; values: RuntimeProof[] }
   | { kind: "parameter"; owner: string; slot: number }
   | { kind: "method" | "property"; name: string; receiver: RuntimeProof }
   | { kind: "element"; receiver: RuntimeProof }
   | { kind: "merge"; left: RuntimeProof; right: RuntimeProof };
 
 interface RuntimeFunction {
+  id: string;
   path: string;
   runtimeResult?: RuntimeProof[];
   runtimeInputs?: (RuntimeProof | null)[][];
@@ -97,6 +100,7 @@ export function createRuntimeResolver(
 ) {
   const memo = new Map<RuntimeFunction, RuntimeValue>();
   const inputMemo = new Map<string, RuntimeValue>();
+  const callInputs = new Map<string, RuntimeValue>();
   const supported = (value: RuntimeValue) => value === "null" || (owners[value] ?? [value]).every(intact);
   function method(value: RuntimeValue, name: string) {
     if (!supported(value) || value === "Window" && name === "getSelection" && !intact("getSelection")) return;
@@ -127,12 +131,17 @@ export function createRuntimeResolver(
           properties[receiver]?.get(expression.name);
         return result && supported(result) ? result : undefined;
       }
+      case "reactState": {
+        if (!intact("import:react") || !isExternal(path, "react")) return;
+        return agree(path, expression.values, seen, inputs, budget);
+      }
       case "parameter": {
+        if (callInputs.has(expression.owner)) return expression.slot === 0 ? callInputs.get(expression.owner) : undefined;
         const fn = resolveLocal(expression.owner);
         const calls = fn?.runtimeInputs;
         if (!fn || !calls?.length) return;
         const key = JSON.stringify([expression.owner, expression.slot]);
-        const cached = inputMemo.get(key);
+        const cached = !callInputs.size ? inputMemo.get(key) : undefined;
         if (cached) return cached;
         if (inputs.has(key) || inputs.size >= 32) return;
         inputs.add(key);
@@ -144,26 +153,38 @@ export function createRuntimeResolver(
           if (!value) break;
         }
         inputs.delete(key);
-        if (value) inputMemo.set(key, value);
+        if (value && !callInputs.size) inputMemo.set(key, value);
         return value;
       }
+      case "stateCall":
       case "call": {
         const fn = resolve(path, expression.target);
         if (!fn?.runtimeResult || seen.has(fn) || seen.size >= 32) return;
-        const cached = memo.get(fn);
+        const specialized = expression.kind === "stateCall";
+        const cached = !specialized && !callInputs.size ? memo.get(fn) : undefined;
         if (cached) return cached;
-        seen.add(fn);
-        let value: RuntimeValue | undefined;
-        for (const [index, returned] of fn.runtimeResult.entries()) {
-          const next = prove(fn.path, returned, seen, inputs, budget);
-          value = index === 0 ? next : merge(value, next);
-          if (!value) break;
+        if (specialized) {
+          const argument = prove(path, expression.argument, seen, inputs, budget);
+          if (!argument) return;
+          callInputs.set(fn.id, argument);
         }
+        seen.add(fn);
+        const value = agree(fn.path, fn.runtimeResult, seen, inputs, budget);
         seen.delete(fn);
-        if (value) memo.set(fn, value);
+        if (specialized) callInputs.delete(fn.id);
+        if (value && !specialized && !callInputs.size) memo.set(fn, value);
         return value;
       }
     }
+  }
+  function agree(path: string, values: RuntimeProof[], seen: Set<RuntimeFunction>, inputs: Set<string>, budget: { remaining: number }) {
+    let value: RuntimeValue | undefined;
+    for (const [index, expression] of values.entries()) {
+      const next = prove(path, expression, seen, inputs, budget);
+      value = index === 0 ? next : merge(value, next);
+      if (!value) break;
+    }
+    return value;
   }
   return (path: string, expression: RuntimeProof, name: string) => {
     const receiver = prove(path, expression, new Set(), new Set(), { remaining: 256 });
