@@ -272,3 +272,75 @@ test("promise callbacks link across imports only when the exact callee returns a
   assert.deepEqual(edges.map(edge => edge.to), [failure?.id]);
   assert.equal(Object.values(graph.unresolvedSites ?? {}).filter(reason => reason === "dynamicReceiver").length, 3);
 });
+
+test("array callback edges follow proven producer returns and fresh chains across files", () => {
+  const graph = analyze({
+    "producer.ts": `
+      export function list(flag: boolean) {
+        if (flag) return [];
+        return Object.entries({ a: 1 }).sort();
+      }
+      export async function later() { const raw = ["a"]; return raw.filter(Boolean); }
+      export function partial(flag: boolean) { if (flag) return []; }
+      export function asserted(input: unknown) { return input as string[]; }
+    `,
+    "app.ts": `
+      import { list, later, partial, asserted } from "./producer";
+      function callback() {}
+      function unknown() {}
+      export async function run(input: unknown) {
+        list(true).map(callback);
+        (await later()).filter(callback);
+        Object.entries({ a: 1 }).sort().map(callback);
+        new URL("https://example.com/").pathname.split("/").map(callback);
+        later().map(unknown);
+        partial(true).map(unknown);
+        asserted(input).map(unknown);
+      }
+    `,
+  });
+  const callback = graph.functions.find(fn => fn.name === "callback");
+  const scheduled = graph.edges.filter(edge => edge.sites.some(site => site.scheduled));
+  assert.deepEqual(scheduled.map(edge => [edge.to, edge.sites.length]), [[callback?.id, 4]]);
+});
+
+test("constructor and native promise evidence links callbacks without relying on receiver names", () => {
+  const graph = analyze({ "app.ts": `
+    import { MongoClient as Client } from "mongodb";
+    function callback() {}
+    function unknown() {}
+    globalThis.unrelatedSetting = true;
+    export async function run(element: Element, other: any) {
+      const observer = new IntersectionObserver(callback);
+      observer.observe(element);
+      other.observe(element);
+      const response = await fetch("/");
+      response.json().catch(callback);
+      other.json().catch(unknown);
+      const client = new Client("mongodb://localhost");
+      client.connect().catch(callback);
+      new Promise(() => {}).catch(callback);
+    }
+    export function shadow(IntersectionObserver: any, element: Element) {
+      new IntersectionObserver(unknown).observe(element);
+    }
+    export function modified(element: Element) {
+      const observer = new IntersectionObserver(unknown);
+      Object.assign(observer, { observe: other });
+      observer.observe(element);
+    }
+  ` });
+  const callback = graph.functions.find(fn => fn.name === "callback");
+  const scheduled = graph.edges.filter(edge => edge.sites.some(site => site.scheduled));
+  assert.deepEqual(scheduled.map(edge => [edge.to, edge.sites.length]), [[callback?.id, 4]]);
+});
+
+test("a locally remapped MongoDB module provides no package contract for callbacks", () => {
+  const files = [
+    { path: "tsconfig.json", language: "json", content: '{"compilerOptions":{"paths":{"mongodb":["./mock.ts"]}}}' },
+    { path: "mock.ts", language: "typescript", content: "export class MongoClient { connect() { return custom; } }" },
+    { path: "app.ts", language: "typescript", content: 'import {MongoClient} from "mongodb"; function callback(){}; new MongoClient().connect().catch(callback);' },
+  ];
+  const graph = new SourceAnalyzer().analyzeProject(files).callGraph!;
+  assert.equal(graph.edges.some(edge => edge.sites.some(site => site.scheduled)), false);
+});

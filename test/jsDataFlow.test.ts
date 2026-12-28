@@ -187,3 +187,20 @@ test("dynamic receiver origin breakdown accounts for each unresolved member call
     runtime: 1, imported: 1, produced: 1, property: 1, literal: 1, unknown: 1,
   });
 });
+
+test("produced receivers are partitioned by source expression through immutable aliases", () => {
+  const { data } = graph({ "app.ts": `
+    export async function run(input: any, construct: any) {
+      const call = input();
+      const instance = new construct();
+      const awaited = await input();
+      const loaded = import("./module");
+      call.method();
+      instance.method();
+      awaited.method();
+      loaded.method();
+    }
+  ` });
+  assert.equal(data.dynamicReceiverBreakdown?.produced, 4);
+  assert.deepEqual(data.producedReceiverBreakdown, { call: 1, constructor: 1, awaited: 1, dynamicImport: 1 });
+});

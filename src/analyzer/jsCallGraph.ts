@@ -8,7 +8,7 @@ import { VISITOR_KEYS, isReferenced } from "@babel/types";
 import type * as t from "@babel/types";
 import type { ProjectAnalysis } from "./sourceAnalyzer";
 
-export interface CallFunction { asyncResult?: boolean; serverAction?:boolean; id: string; name: string; path: string; line: number }
+export interface CallFunction { arrayResult?: "sync" | "async"; asyncResult?: boolean; serverAction?:boolean; id: string; name: string; path: string; line: number }
 type Reference = { id: string } | { source: string; name: string };
 type Value = Reference | { namespace: string };
 export interface JourneyEntry {
@@ -26,11 +26,16 @@ export interface WebStep { form?:boolean; owner:string; path:string; line:number
 export type UnresolvedCallReason = "externalImport" | "dynamicReceiver" | "localBinding" | "ambiguousSite" | "missingSignature";
 
 export type DynamicReceiverKind = "runtime" | "imported" | "produced" | "property" | "literal" | "unknown";
+export type ProducedReceiverKind = "call" | "constructor" | "awaited" | "dynamicImport";
+type ReceiverOrigin = Exclude<DynamicReceiverKind, "produced"> | ProducedReceiverKind;
+type ResultCallback = { target: Reference } & (
+  { receiver: Reference; kind: "promise" | "array" | "awaitedArray" } | { source: string; kind: "package" }
+);
 
 export interface CallFacts {
   webSteps?:WebStep[];
   functions: CallFunction[];
-  calls: { caller: string; target?: Reference; dynamicReceiver?: boolean; receiverKind?: DynamicReceiverKind; promiseCallback?: { receiver: Reference; target: Reference }; render?:boolean; dispatch?:boolean; scheduled?:boolean; range?:CallRange; line: number; column: number }[];
+  calls: { caller: string; target?: Reference; dynamicReceiver?: boolean; receiverKind?: ReceiverOrigin; resultCallback?: ResultCallback; render?:boolean; dispatch?:boolean; scheduled?:boolean; range?:CallRange; line: number; column: number }[];
   exports: { name: string; target?: Reference }[];
   stars: string[];
   data?: DataFacts;
@@ -43,7 +48,7 @@ export interface CallGraph {
   unresolved: number;
   unresolvedByCaller: Record<string, number>;
   unresolvedSites?: Record<string, UnresolvedCallReason>;
-  dynamicReceiverSites?: Record<string, DynamicReceiverKind>;
+  dynamicReceiverSites?: Record<string, ReceiverOrigin>;
   entries: JourneyEntry[];
 }
 
@@ -116,6 +121,13 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
   const securityParameters:{node:string;owner:string;line:number;column:number;entry:"route"|"event"}[]=[];
   const functions: CallFunction[] = [];
   const ids = new Map<t.Node, string>();
+  const returns = new Map<string, { node: t.Node | null | undefined; scope: Scope }[]>();
+  const explicitReturns = new Set<string>();
+  const recordReturn = (owner: string, node: t.Node | null | undefined, scope: Scope) => {
+    const values = returns.get(owner) ?? [];
+    values.push({ node, scope });
+    returns.set(owner, values);
+  };
   const apiParameters = new Map<string, { request?: Binding; response?: Binding }>();
   const apiMembers: { caller: string; node: t.MemberExpression | t.OptionalMemberExpression; scope: Scope }[] = [];
   const pending: { caller: string; node: t.CallExpression | t.OptionalCallExpression; scope: Scope }[] = [];
@@ -127,7 +139,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
   const renders: {caller:string; node:t.JSXOpeningElement; scope:Scope}[]=[];
   const jsxHandlers: { node: t.JSXAttribute; scope: Scope }[] = [];
   const domCallbacks = new Map<t.Node, Reference>();
-  const receiverWrites: { node: t.Node; scope: Scope }[] = [];
+  const receiverWrites: { node: t.Node; scope: Scope; property?: string }[] = [];
   const receiverAliases: { left: string; right: string; scope: Scope }[] = [];
   const writes: { name: string; scope: Scope }[] = [];
   const stars: string[] = [];
@@ -212,8 +224,11 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       // Body var bindings must not shadow default parameter initializers.
       const body = scopeOf(parameters, true);
       if (node.body.type === "BlockStatement") {
+        if (!node.generator && node.body.body[node.body.body.length - 1]?.type === "ReturnStatement") explicitReturns.add(id);
         for (const statement of node.body.body) visit(statement, body, id, node.body);
       } else {
+        explicitReturns.add(id);
+        recordReturn(id, node.body, body);
         data.returned(node.body, body, id, node.body);
         visit(node.body, body, id, node);
       }
@@ -312,7 +327,10 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
         receiverAliases.push({ left: left.name, right: right.name, scope });
       }
     }
-    if (node.type === "ReturnStatement" && node.argument) data.returned(node.argument, scope, caller, node);
+    if (node.type === "ReturnStatement") {
+      recordReturn(caller, node.argument, scope);
+      if (node.argument) data.returned(node.argument, scope, caller, node);
+    }
     if(node.type==="JSXOpeningElement" && node.name.type==="JSXIdentifier" && ["form","button","input"].includes(node.name.name))forms.push({node,scope,caller});
     if(node.type==="JSXOpeningElement" && (node.name.type==="JSXMemberExpression" ||
         node.name.type==="JSXIdentifier" && /^[A-Z_$]/.test(node.name.name))) renders.push({caller,node,scope});
@@ -324,12 +342,12 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       const target = node.type === "UpdateExpression" ? node.argument : node.left;
       for (const name of patternNames(target)) writes.push({ name, scope });
       if (target.type === "MemberExpression" || target.type === "OptionalMemberExpression")
-        receiverWrites.push({ node: target.object, scope });
+        receiverWrites.push({ node: target.object, scope, property: propertyName(target.property, target.computed) });
     }
     if (node.type === "UnaryExpression" && node.operator === "delete") {
       const target = unwrap(node.argument);
       if (target.type === "MemberExpression" || target.type === "OptionalMemberExpression")
-        receiverWrites.push({ node: target.object, scope });
+        receiverWrites.push({ node: target.object, scope, property: propertyName(target.property, target.computed) });
     }
     if (node.type === "WithStatement") unsafe = true;
     if (node.type === "MemberExpression" || node.type === "OptionalMemberExpression")
@@ -809,6 +827,22 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     "findLast", "findLastIndex", "some", "every", "forEach", "reduce", "reduceRight", "sort", "toSorted"]);
   const arrayReturningMethods = new Set(["map", "flatMap", "filter", "slice", "concat", "toSorted", "toReversed"]);
   const reactCallbacks = new Set(["startTransition", "useEffect", "useLayoutEffect", "useInsertionEffect", "useMemo"]);
+  for (const { node, scope } of pending) {
+    const callee = unwrap(node.callee);
+    if (callee.type !== "MemberExpression" && callee.type !== "OptionalMemberExpression") continue;
+    const receiver = unwrap(callee.object);
+    if (receiver.type !== "Identifier" || !global(receiver.name, scope)) continue;
+    const method = propertyName(callee.property, callee.computed);
+    const mutates = receiver.name === "Object" && (method === "assign" || method === "defineProperties") ||
+      (receiver.name === "Object" || receiver.name === "Reflect") &&
+      (method === "defineProperty" || method === "setPrototypeOf") ||
+      receiver.name === "Reflect" && (method === "set" || method === "deleteProperty");
+    const target = node.arguments[0];
+    const key = node.arguments[1];
+    const property = method !== "assign" && method !== "defineProperties" && method !== "setPrototypeOf" &&
+      key?.type === "StringLiteral" ? key.value : undefined;
+    if (mutates && target) receiverWrites.push({ node: target, scope, property });
+  }
   const modifiedReceivers = new Set(receiverWrites.flatMap(({ node, scope }) => {
     const receiver = unwrap(node);
     const binding = receiver.type === "Identifier" ? lookup(scope, receiver.name) : undefined;
@@ -836,7 +870,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
   }
   const promiseMethods = new Set(["then", "catch", "finally"]);
   const runtimeCallbacks = new Set(["setTimeout", "setInterval", "queueMicrotask", "requestAnimationFrame"]);
-  function receiverKind(node: t.Node, scope: Scope, depth = 0): DynamicReceiverKind {
+  function receiverKind(node: t.Node, scope: Scope, depth = 0): ReceiverOrigin {
     if (unsafe || depth >= 16) return "unknown";
     const receiver = unwrap(node);
     switch (receiver.type) {
@@ -847,9 +881,10 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
         if (binding?.alias) return receiverKind(binding.alias.node, binding.alias.scope, depth + 1);
         return runtimeReceivers.has(receiver.name) && global(receiver.name, scope) ? "runtime" : "unknown";
       }
-      case "CallExpression": case "OptionalCallExpression": case "NewExpression":
-      case "AwaitExpression": case "ImportExpression":
-        return "produced";
+      case "CallExpression": case "OptionalCallExpression": return "call";
+      case "NewExpression": return "constructor";
+      case "AwaitExpression": return "awaited";
+      case "ImportExpression": return "dynamicImport";
       case "MemberExpression": case "OptionalMemberExpression":
         return "property";
       case "ArrayExpression": case "ObjectExpression": case "StringLiteral": case "TemplateLiteral":
@@ -859,30 +894,25 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
         return "unknown";
     }
   }
+  const globalObjects = new Set(["globalThis", "window", "global"]);
   function intrinsicWriteRoot(node: t.Node, scope: Scope, depth = 0): string | undefined {
     if (depth >= 16) return;
     const receiver = unwrap(node);
-    if (receiver.type === "MemberExpression" || receiver.type === "OptionalMemberExpression")
-      return intrinsicWriteRoot(receiver.object, scope, depth + 1);
+    if (receiver.type === "MemberExpression" || receiver.type === "OptionalMemberExpression") {
+      const root = intrinsicWriteRoot(receiver.object, scope, depth + 1);
+      return root && globalObjects.has(root) ? propertyName(receiver.property, receiver.computed) ?? root : root;
+    }
     if (receiver.type !== "Identifier") return;
     const binding = lookup(scope, receiver.name);
     if (!binding) return receiver.name;
+    if (binding.value && ("source" in binding.value && binding.value.source === "mongodb" ||
+      "namespace" in binding.value && binding.value.namespace === "mongodb")) return "import:mongodb";
     if (binding.alias) return intrinsicWriteRoot(binding.alias.node, binding.alias.scope, depth + 1);
   }
-  const writtenIntrinsics = new Set(receiverWrites.map(({ node, scope }) => intrinsicWriteRoot(node, scope)));
-  for (const { node, scope } of pending) {
-    const callee = unwrap(node.callee);
-    if (callee.type !== "MemberExpression" && callee.type !== "OptionalMemberExpression") continue;
-    const receiver = unwrap(callee.object);
-    if (receiver.type !== "Identifier" || !global(receiver.name, scope)) continue;
-    const method = propertyName(callee.property, callee.computed);
-    const mutates = receiver.name === "Object" && (method === "assign" || method === "defineProperties") ||
-      (receiver.name === "Object" || receiver.name === "Reflect") &&
-      (method === "defineProperty" || method === "setPrototypeOf") ||
-      receiver.name === "Reflect" && (method === "set" || method === "deleteProperty");
-    const target = node.arguments[0];
-    if (mutates && target) writtenIntrinsics.add(intrinsicWriteRoot(target, scope));
-  }
+  const writtenIntrinsics = new Set(receiverWrites.map(({ node, scope, property }) => {
+    const root = intrinsicWriteRoot(node, scope);
+    return root && globalObjects.has(root) ? property ?? root : root;
+  }));
   const intrinsicIntact = (name: string) => !writtenIntrinsics.has(name) &&
     !writtenIntrinsics.has("globalThis") && !writtenIntrinsics.has("window") && !writtenIntrinsics.has("global");
   function isArrayFactory(callee: t.Node, scope: Scope): boolean {
@@ -893,20 +923,87 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     return name === "Array" && (method === "from" || method === "of") ||
       name === "Object" && (method === "entries" || method === "keys" || method === "values");
   }
-  function isArrayValue(node: t.Node, scope: Scope, depth = 0): boolean {
-    if (depth >= 16 || unsafe) return false;
+  // Follow only immutable aliases whose receiver properties have no known writes.
+  function originOf(node: t.Node, scope: Scope, depth = 0): { node: t.Node; scope: Scope } | undefined {
+    if (depth >= 16) return;
     node = unwrap(node);
-    if (node.type === "ArrayExpression") return true;
     if (node.type === "Identifier") {
       const binding = lookup(scope, node.name);
-      return !!binding?.alias && !binding.written && !modifiedReceivers.has(binding) && isArrayValue(binding.alias.node, binding.alias.scope, depth + 1);
+      if (binding?.written || (binding && modifiedReceivers.has(binding))) return;
+      if (binding?.alias) return originOf(binding.alias.node, binding.alias.scope, depth + 1);
     }
-    if (node.type !== "CallExpression") return false;
+    return { node, scope };
+  }
+  const callNode = (node: t.Node): node is t.CallExpression | t.OptionalCallExpression =>
+    node.type === "CallExpression" || node.type === "OptionalCallExpression";
+  const memberNode = (node: t.Node): node is t.MemberExpression | t.OptionalMemberExpression =>
+    node.type === "MemberExpression" || node.type === "OptionalMemberExpression";
+  const native = (node: t.Node, scope: Scope, name: string) =>
+    node.type === "Identifier" && node.name === name && global(name, scope) && intrinsicIntact(name);
+  const nativeConstructor = (node: t.Node, scope: Scope, name: string) => {
+    const origin = originOf(node, scope);
+    return origin?.node.type === "NewExpression" && native(unwrap(origin.node.callee), origin.scope, name)
+      ? { node: origin.node, scope: origin.scope } : undefined;
+  };
+  function isStringValue(node: t.Node, scope: Scope): boolean {
+    const origin = originOf(node, scope);
+    if (!origin) return false;
+    node = origin.node;
+    scope = origin.scope;
+    if (node.type === "StringLiteral" || node.type === "TemplateLiteral") return true;
+    if (callNode(node)) return native(unwrap(node.callee), scope, "String");
+    return memberNode(node) && propertyName(node.property, node.computed) === "pathname" &&
+      !!nativeConstructor(node.object, scope, "URL");
+  }
+  function isArrayValue(node: t.Node, scope: Scope, depth = 0, fresh = false): boolean {
+    if (depth >= 16 || unsafe) return false;
+    const origin = fresh ? { node: unwrap(node), scope } : originOf(node, scope);
+    if (!origin) return false;
+    node = origin.node;
+    scope = origin.scope;
+    if (node.type === "ArrayExpression") return true;
+    if (node.type === "ConditionalExpression")
+      return isArrayValue(node.consequent, scope, depth + 1, fresh) && isArrayValue(node.alternate, scope, depth + 1, fresh);
+    if (!callNode(node) || (fresh && node.type === "OptionalCallExpression")) return false;
     const callee = unwrap(node.callee);
     if (isArrayFactory(callee, scope)) return true;
-    return callee.type === "MemberExpression" &&
-      arrayReturningMethods.has(propertyName(callee.property, callee.computed) ?? "") &&
-      isArrayValue(callee.object, scope, depth + 1);
+    if (!memberNode(callee)) return false;
+    const method = propertyName(callee.property, callee.computed) ?? "";
+    if (method === "split" && intrinsicIntact("String") && isStringValue(callee.object, scope)) {
+      const separator = node.arguments[0];
+      return !separator || separator.type === "StringLiteral" ||
+        (separator.type === "RegExpLiteral" && intrinsicIntact("RegExp"));
+    }
+    // sort returns its receiver. Only propagate through a fresh chain;
+    // a named alias of an existing array can still replace its methods.
+    return method === "sort" ? isArrayValue(callee.object, scope, depth + 1, true) :
+      arrayReturningMethods.has(method) && isArrayValue(callee.object, scope, depth + 1);
+  }
+  function hasNativePromise(node: t.Node, scope: Scope): boolean {
+    if (!intrinsicIntact("Promise")) return false;
+    if (nativeConstructor(node, scope, "Promise")) return true;
+    const origin = originOf(node, scope);
+    if (!origin) return false;
+    ({ node, scope } = origin);
+    if (node.type === "ImportExpression") return true;
+    if (!callNode(node)) return false;
+    const callee = unwrap(node.callee);
+    if (native(callee, scope, "fetch")) return true;
+    if (!memberNode(callee)) return false;
+    const method = propertyName(callee.property, callee.computed) ?? "";
+    if (!["json", "text", "blob", "arrayBuffer", "formData", "bytes"].includes(method) ||
+      !intrinsicIntact("Response")) return false;
+    if (nativeConstructor(callee.object, scope, "Response")) return true;
+    const response = originOf(callee.object, scope);
+    if (response?.node.type !== "AwaitExpression") return false;
+    const awaited = unwrap(response.node.argument);
+    return callNode(awaited) && native(unwrap(awaited.callee), response.scope, "fetch");
+  }
+  function observerCallback(node: t.Node, scope: Scope): Reference | undefined {
+    const observer = nativeConstructor(node, scope, "IntersectionObserver");
+    if (!observer) return;
+    const callback = observer.node.arguments[0];
+    return callback && reference(callback, observer.scope);
   }
   function callbackReference(node: t.CallExpression | t.OptionalCallExpression, scope: Scope, direct?: Reference) {
     if (unsafe) return undefined;
@@ -925,24 +1022,40 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       else if (runtimeCallbacks.has(method) && receiver.type === "Identifier" &&
         (receiver.name === "window" || receiver.name === "globalThis") && global(receiver.name, scope) &&
         !globalDomWrites.has(method) && intrinsicIntact(method)) callback = node.arguments[0];
-      else if (promiseMethods.has(method) && receiver.type === "ImportExpression" && intrinsicIntact("Promise"))
+      else if (promiseMethods.has(method) && hasNativePromise(receiver, scope))
         callback = node.arguments[0];
+      else if (method === "observe") return observerCallback(receiver, scope);
       else if (intrinsicIntact("Array") && arrayCallbackMethods.has(method) && isArrayValue(callee.object, scope))
         callback = node.arguments[0];
     }
     return callback ? reference(callback, scope) : undefined;
   }
-  function promiseCallback(node: t.CallExpression | t.OptionalCallExpression, scope: Scope) {
-    if (unsafe || !intrinsicIntact("Promise")) return;
+  function resultCallback(node: t.CallExpression | t.OptionalCallExpression, scope: Scope): ResultCallback | undefined {
     const callee = unwrap(node.callee);
-    if (callee.type !== "MemberExpression" && callee.type !== "OptionalMemberExpression") return;
-    if (!promiseMethods.has(propertyName(callee.property, callee.computed) ?? "")) return;
-    const receiver = unwrap(callee.object);
-    if (receiver.type !== "CallExpression" && receiver.type !== "OptionalCallExpression") return;
-    const source = reference(receiver.callee, scope);
-    const callback = node.arguments[0];
-    const target = callback && reference(callback, scope);
-    if (source && target) return { receiver: source, target };
+    if (unsafe || !memberNode(callee)) return;
+    const method = propertyName(callee.property, callee.computed) ?? "";
+    const promise = promiseMethods.has(method) && intrinsicIntact("Promise");
+    const array = arrayCallbackMethods.has(method) && intrinsicIntact("Array");
+    if (!promise && !array) return;
+    const argument = node.arguments[0];
+    const target = argument && reference(argument, scope);
+    const origin = originOf(callee.object, scope);
+    if (!target || !origin) return;
+    let receiver = origin.node;
+    const awaited = array && receiver.type === "AwaitExpression";
+    if (array && receiver.type === "AwaitExpression") receiver = unwrap(receiver.argument);
+    if (!callNode(receiver)) return;
+    const producer = unwrap(receiver.callee);
+    const source = reference(producer, origin.scope);
+    if (source) return { receiver: source, target, kind: promise ? "promise" : awaited ? "awaitedArray" : "array" };
+    // MongoClient's instance connect/close methods return native promises.
+    // Require the actual package constructor, never a matching method name alone.
+    if (!promise || writtenIntrinsics.has("import:mongodb") || !memberNode(producer) || !["connect", "close"].includes(propertyName(producer.property, producer.computed) ?? "")) return;
+    const instance = originOf(producer.object, origin.scope);
+    if (instance?.node.type !== "NewExpression") return;
+    const constructor = reference(instance.node.callee, instance.scope);
+    if (constructor && "source" in constructor && constructor.source === "mongodb" && constructor.name === "MongoClient")
+      return { source: constructor.source, target, kind: "package" };
   }
   const calls: CallFacts["calls"] = pending.map(({ caller, node, scope }) => {
     const direct = reference(node.callee, scope);
@@ -950,13 +1063,22 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     const scheduled = callbackReference(node, scope, direct);
     const target = scheduled ?? dispatch ?? direct;
     const callee = unwrap(node.callee);
-    const promise = target ? undefined : promiseCallback(node, scope);
-    return { caller, target, ...(promise ? { promiseCallback: promise } : {}), ...(!target && (callee.type === "MemberExpression" || callee.type === "OptionalMemberExpression")
+    const callback = target ? undefined : resultCallback(node, scope);
+    return { caller, target, ...(callback ? { resultCallback: callback } : {}), ...(!target && (callee.type === "MemberExpression" || callee.type === "OptionalMemberExpression")
       ? { dynamicReceiver: true, receiverKind: receiverKind(callee.object, scope) } : {}), line: lineOf(node),
       column: (node.loc?.start.column ?? 0) + 1, range: callRange(node), ...(dispatch ? { dispatch: true } : {}),
       ...(scheduled ? { scheduled: true } : {}) };
   });
-  if (unsafe || !intrinsicIntact("Promise")) for (const fn of functions) delete fn.asyncResult;
+  const promiseIntact = !unsafe && intrinsicIntact("Promise");
+  const arrayIntact = !unsafe && intrinsicIntact("Array");
+  for (const fn of functions) {
+    const async = fn.asyncResult;
+    if (!promiseIntact) delete fn.asyncResult;
+    if (!arrayIntact || (async && !promiseIntact) || !explicitReturns.has(fn.id)) continue;
+    const values = returns.get(fn.id);
+    if (values?.length && values.every(({ node, scope }) => node && isArrayValue(node, scope, 0, true)))
+      fn.arrayResult = async ? "async" : "sync";
+  }
   return { webSteps, functions, exports, stars, entries, api, deadCode, dependencyFacts, securityFacts,
     securityRedactions:security.redactions, data: data.finish(unsafe, stars), calls: [...renderCalls, ...calls] };
 }
@@ -967,7 +1089,7 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
   const files = new Map(project.files.filter(f => f.callFacts).map(f => [normalize(f.path), f]));
   const functions = [...files.values()].flatMap(f => f.callFacts!.functions);
   const ids = new Set(functions.map(f => f.id));
-  const asyncResults = new Set(functions.filter(f => f.asyncResult).map(f => f.id));
+  const functionsById = new Map(functions.map(fn => [fn.id, fn]));
   // Relative ESM specifiers only. Reuse exact project paths, support TS's
   // emitted-extension convention, and refuse ambiguous extensionless paths.
   // Explicit local path mappings are resolved before graph linking.
@@ -1009,7 +1131,7 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
   const edges = new Map<string, CallGraph["edges"][number]>();
   const unresolvedByCaller: Record<string, number> = Object.create(null);
   const unresolvedSites: Record<string, UnresolvedCallReason> = Object.create(null);
-  const dynamicReceiverSites: Record<string, DynamicReceiverKind> = Object.create(null);
+  const dynamicReceiverSites: Record<string, ReceiverOrigin> = Object.create(null);
   const entries: JourneyEntry[] = [];
   let unresolved = 0;
   function resolved(path: string, target?: Reference): Result {
@@ -1020,10 +1142,19 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
   for (const [path, file] of files) for (const call of file.callFacts!.calls) {
     let to = resolved(path, call.target);
     let scheduled = call.scheduled;
-    if (!to && call.promiseCallback) {
-      const receiver = resolved(path, call.promiseCallback.receiver);
-      if (receiver && asyncResults.has(receiver)) {
-        to = resolved(path, call.promiseCallback.target);
+    const callback = call.resultCallback;
+    if (!to && callback) {
+      let proven: boolean | undefined;
+      if (callback.kind === "package") {
+        proven = !project.aliases?.[JSON.stringify([path, callback.source])];
+      } else {
+        const receiver = resolved(path, callback.receiver);
+        const producer = receiver ? functionsById.get(receiver) : undefined;
+        proven = callback.kind === "promise" ? producer?.asyncResult :
+          producer?.arrayResult === "sync" || callback.kind === "awaitedArray" && producer?.arrayResult === "async";
+      }
+      if (proven) {
+        to = resolved(path, callback.target);
         scheduled = !!to;
       }
     }

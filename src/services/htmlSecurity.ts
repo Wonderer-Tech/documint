@@ -20,7 +20,7 @@ export function securityFragments(report:FlowReport|undefined,nonce:string){
 export const securityScript=String.raw`
 (()=>{
   const root=document.getElementById('dm-security');if(!root)return;
-  const {findings,totals,coverage,omitted,sourceCount,sinkCount,unresolvedCalls,unresolvedCallBreakdown,dynamicReceiverBreakdown,rules,charts}=JSON.parse(document.getElementById('sv-data').textContent);
+  const {findings,totals,coverage,omitted,sourceCount,sinkCount,unresolvedCalls,unresolvedCallBreakdown,dynamicReceiverBreakdown,producedReceiverBreakdown,rules,charts}=JSON.parse(document.getElementById('sv-data').textContent);
   const get=k=>root.querySelector('[data-sv="'+k+'"]');
   const make=(tag,text,p,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;p.appendChild(e);return e;};
   const button=(text,p,fn)=>{const b=make('button',text,p);b.type='button';b.onclick=fn;return b;};
@@ -40,8 +40,15 @@ export const securityScript=String.raw`
       if(key!=='dynamicReceiver'||!unresolvedCallBreakdown[key]||!dynamicReceiverBreakdown)continue;
       const receiverRows=make('ul',undefined,row);
       const receiverLabels={runtime:'Runtime global',imported:'Imported binding',produced:'Call, constructor or awaited result',property:'Property access',literal:'Literal receiver',unknown:'Unproven receiver'};
-      for(const [kind,caption] of Object.entries(receiverLabels))
-        make('li',caption+' · '+dynamicReceiverBreakdown[kind],receiverRows);
+      for(const [kind,caption] of Object.entries(receiverLabels)){
+        const receiver=make('li',undefined,receiverRows);
+        make('span',caption+' · '+dynamicReceiverBreakdown[kind],receiver);
+        if(kind!=='produced'||!dynamicReceiverBreakdown[kind]||!producedReceiverBreakdown)continue;
+        const producerRows=make('ul',undefined,receiver);
+        const producerLabels={call:'Call result',constructor:'Constructor result',awaited:'Awaited result',dynamicImport:'Dynamic import result'};
+        for(const [origin,title] of Object.entries(producerLabels))
+          make('li',title+' · '+producedReceiverBreakdown[origin],producerRows);
+      }
     }
   }
   for(const [key,value] of Object.entries(rules)){const o=make('option',value.title,rule);o.value=key;}
