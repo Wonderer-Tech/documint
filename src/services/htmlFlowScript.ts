@@ -3,7 +3,13 @@ import { resolveChangeImpact } from "./changeImpact";
 export const flowScript = String.raw`
 (() => {
   const root = document.getElementById('dm-flows');
-  const {charts, layouts, impact} = JSON.parse(document.getElementById('df-data').textContent);
+  const {charts, impact, chunkSize} = JSON.parse(document.getElementById('df-data').textContent);
+  const chunks = new Map();
+  function loadPart(kind, index) {
+    const id = 'df-' + kind + '-' + Math.floor(index / chunkSize);
+    if (!chunks.has(id)) chunks.set(id, JSON.parse(document.getElementById(id).textContent));
+    return chunks.get(id)[index % chunkSize];
+  }
   const resolveImpact = (${resolveChangeImpact.toString()});
   const impactOptions = new Map(), journeyOptions = new Map();
   charts.forEach((c,i) => { if (c.journeyId) journeyOptions.set(c.journeyId,i); });
@@ -13,7 +19,7 @@ export const flowScript = String.raw`
         (kind === 'function' ? ' · ' + subject.path + ':' + subject.line : '');
       impactOptions.set(JSON.stringify([kind,subject.id]),charts.length);
       charts.push({group:'Change impact',title,impactRoot:subject.id,impactKind:kind,
-        nodes:[{label:subject.label,path:subject.path,line:subject.line}],edges:[]});
+        firstLabel:subject.label, firstPath:subject.path, paths:[subject.path]});
     }
   }
   const get = key => root.querySelector('[data-df="' + key + '"]');
@@ -38,17 +44,17 @@ export const flowScript = String.raw`
   for (const group of ['Execution','Calls','Data flow','Feature journey','Business workflow','React hierarchy','Server actions','Form workflow','Structure','Imports','Symbols']) {
     for (const i of chartsByGroup.get(group) || []) {
       const chart = charts[i];
-      if (group === 'Calls' && !callFocus.has(chart.nodes[0].callId)) callFocus.set(chart.nodes[0].callId, i);
-      if (group === 'Data flow') for (const node of chart.nodes) {
-        if (!dataPages.has(node.dataId)) dataPages.set(node.dataId, []);
-        dataPages.get(node.dataId).push(i);
+      if (group === 'Calls' && !callFocus.has(chart.firstCallId)) callFocus.set(chart.firstCallId, i);
+      if (group === 'Data flow') for (const id of chart.dataIds || []) {
+        if (!dataPages.has(id)) dataPages.set(id, []);
+        dataPages.get(id).push(i);
       }
       if (chart.functionId) {
         if (!functionCharts.has(chart.functionId)) functionCharts.set(chart.functionId, new Map());
         const map = functionCharts.get(chart.functionId);
         if (!map.has(group)) map.set(group, i);
       }
-      const paths = group === 'Calls' || group === 'Data flow' || ['Feature journey','Business workflow','React hierarchy','Form workflow','Server actions','Security'].includes(group) ? new Set(chart.nodes.map(node => node.path)) : [chart.nodes[0].path];
+      const paths = group === 'Calls' || group === 'Data flow' || ['Feature journey','Business workflow','React hierarchy','Form workflow','Server actions','Security'].includes(group) ? chart.paths : [chart.firstPath];
       for (const path of paths) {
         if (!related.has(path)) related.set(path, []);
         related.get(path).push(i);
@@ -350,7 +356,10 @@ export const flowScript = String.raw`
         ' direct, ' + (impactResult.callers.length-direct(impactResult.callers)) + ' transitive) · ' + impactResult.journeys.length + ' entry candidates' +
         (impactResult.hidden ? ' · ' + impactResult.hidden + ' outside graph preview' : '');
       impactPage = 0; get('impact-category').value = impactKind === 'file' ? 'files' : 'callers'; renderImpactList();
-    } else layout = layouts[chart.layout];
+    } else {
+      Object.assign(chart, loadPart('chart', Number(picker.value)));
+      layout = loadPart('layout', chart.layout);
+    }
     scene.replaceChildren();
     get('mode').textContent = chart.group === 'Change impact' ? 'Static impact / shortest-path preview · dependency → dependent' : chart.group === 'Execution' ? 'D2  /  Possible path · static analysis' :
       ['React hierarchy','Server actions','Form workflow','Business workflow'].includes(chart.group) ? 'D2 / '+chart.group+' · static evidence' :
@@ -403,24 +412,22 @@ export const flowScript = String.raw`
   const category=get('category');
   for (const group of new Set(charts.map(c=>c.group))) category.append(new Option(group,group));
   category.onchange=()=>{journeyReturn=undefined;populate(-1);};
-  let diagramPage=0, searchIndex;
+  let diagramPage=0;
   function populate(index,requested=0) {
     const term = search.value.toLowerCase().trim();
     const groups = new Map();
     picker.replaceChildren();
     if(index>=0 && category.value!==charts[index]?.group)category.value='';
-    if (term && !searchIndex) searchIndex = charts.map(c => [
-      (c.group+' '+c.title).toLowerCase(),
-      ...c.nodes.map(n => (n.path+' '+n.label).toLowerCase())
-    ]);
     const matches=[];
     charts.forEach((c,i) => {
       if (category.value && c.group!==category.value)return;
-      if (term && !searchIndex[i].some(value => value.includes(term))) return;
+      if (term && !(c.group+' '+c.title).toLowerCase().includes(term) &&
+          !(c.impactRoot !== undefined ? c.paths.some(path => path.toLowerCase().includes(term)) :
+            loadPart('chart', i).nodes.some(node => (node.path+' '+node.label).toLowerCase().includes(term)))) return;
       matches.push(i);
     });
     if(term){
-      const rank=i=>charts[i].group==="Execution" && charts[i].nodes[0]?.label.toLowerCase()===term?0:
+      const rank=i=>charts[i].group==="Execution" && charts[i].firstLabel?.toLowerCase()===term?0:
         charts[i].title.toLowerCase().startsWith(term)?1:2;
       matches.sort((a,b)=>rank(a)-rank(b));
     }
@@ -468,7 +475,7 @@ export const flowScript = String.raw`
     };
     document.getElementById(id).after(button);
   }
-  const initial = charts.findIndex(c => c.edges.length > 0);
+  const initial = charts.findIndex(c => c.hasEdges);
   populate(initial >= 0 ? initial : Math.max(0,charts.findIndex(c => c.group === 'Symbols')));
 })();
 `;

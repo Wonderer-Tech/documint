@@ -109,12 +109,21 @@ test("offline impact controls execute the serialized engine and navigate complet
   }, querySelectorAll() { return []; } };
   const charts=Array.from({length:205},(_,i)=>({group:"Feature journey",title:"Journey "+i,
     layout:0,nodes:[{label:"Journey "+i,path:"src/core.ts",line:1,kind:"start"}],edges:[]}));
-  const data = { textContent: JSON.stringify({charts,layouts:[{positions:[{x:0,y:0}],routes:[]}],impact:index}) };
-  const document = { getElementById(id: string) { return id === "dm-flows" ? root : data; },
+  const { flowFragments } = await import("../src/services/htmlFlows");
+  const { script } = flowFragments({ charts, layouts: [{ positions:[{x:0,y:0}],routes:[] }], impact:index, partial:false }, "");
+  const payloads = new Map([...script.matchAll(/id="([^"]+)">([\s\S]*?)<\/script>/g)]
+    .map(match => [match[1], {textContent:match[2]}]));
+  const loaded: string[] = [];
+  const document = { getElementById(id: string) {
+    if (id === "dm-flows") return root;
+    loaded.push(id);
+    return payloads.get(id);
+  },
     querySelectorAll() { return []; }, createElement() { return new Element(); },
     createElementNS() { return new Element(); }, addEventListener() {} };
   class Option extends Element { constructor(text: string,value: string) { super(); this.textContent=text; this.value=value; } }
   runInNewContext(flowScript, { document, Option, ResizeObserver: class { observe() {} }, setTimeout, clearTimeout });
+  assert.deepEqual(loaded, ["df-data", "df-chart-0", "df-layout-0"]);
   get("category").value = "Feature journey";
   get("category").onchange!();
   get("search").value = "Feature journey";

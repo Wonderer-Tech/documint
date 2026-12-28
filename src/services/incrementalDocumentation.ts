@@ -9,7 +9,7 @@ import type { LocalDocumentationFile } from "./localDocumentationModel";
 import { renderLocalFileDocumentationFromModel } from "./localFileDocumentation";
 
 // Increment when persisted parser, rendering or layout semantics change.
-export const INCREMENTAL_DOCUMENTATION_VERSION = "incremental-v11";
+export const INCREMENTAL_DOCUMENTATION_VERSION = "incremental-v12";
 export const INCREMENTAL_DOCUMENTATION_CACHE_FILE = ".documint-incremental-cache.json";
 const MAX_BYTES = 32 * 1024 * 1024;
 // Keep enough reusable geometry for medium-sized real projects without

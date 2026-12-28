@@ -196,3 +196,29 @@ export function Reassigned() {
     ["Form action", "Server action · reset"],
   ]);
 });
+
+test("static callback contracts link exact routines and preserve shadowed or unknown call boundaries", () => {
+  const project = analyze({
+    "callbacks.ts": `import { useMemo as memo } from "react";
+import { work } from "./work";
+export function run() {
+  const list = Array.from([1], work);
+  list.filter(work).map(work);
+  memo(work, []);
+  setTimeout(work, 1);
+}
+export function unknown(list: any, memo: any, setTimeout: any) {
+  list.map(work);
+  memo(work, []);
+  setTimeout(work, 1);
+}`,
+    "work.ts": "export function work(input?: number) { return input; }",
+  });
+  const graph = project.callGraph!;
+  const run = graph.functions.find(f => f.name === "run")!;
+  const work = graph.functions.find(f => f.name === "work")!;
+  const unknown = graph.functions.find(f => f.name === "unknown")!;
+  assert.equal(graph.edges.find(e => e.from === run.id && e.to === work.id)?.sites.length, 5);
+  assert.ok(graph.edges.find(e => e.from === run.id && e.to === work.id)?.sites.every(site => site.scheduled));
+  assert.equal(graph.unresolvedByCaller[unknown.id], 3);
+});

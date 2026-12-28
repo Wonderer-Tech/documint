@@ -224,6 +224,11 @@ test("AI and Local generate identical visual payloads without map inference, inc
   assert.deepEqual(architecturePayload(html), architecturePayload(local.html));
   const flowData = (value: string) => /id="df-data">(.+?)<\/script>/.exec(value)?.[1];
   assert.ok(flowData(html));
+  const flowIndex = JSON.parse(flowData(html)!);
+  assert.ok(flowIndex.charts.every((chart: Record<string, unknown>) => !("nodes" in chart) && !("edges" in chart)));
+  assert.equal(flowIndex.layouts, undefined);
+  assert.match(html, /id="df-chart-0"/);
+  assert.match(html, /id="df-layout-0"/);
   assert.equal(flowData(html), flowData(local.html));
   const complexityData = (value: string) => /id="cx-data">(.+?)<\/script>/.exec(value)?.[1];
   assert.ok(complexityData(html));
@@ -247,8 +252,8 @@ test("AI and Local generate identical visual payloads without map inference, inc
   assert.ok(JSON.parse(flowData(html)!).charts.some((chart: { group: string }) => chart.group === "Data flow"));
   assert.ok(JSON.parse(flowData(html)!).charts.some((chart: { group: string }) => chart.group === "Feature journey"));
   const calls = JSON.parse(flowData(html)!).charts.filter((chart: { group: string }) => chart.group === "Calls");
-  assert.ok(calls.some((chart: { nodes: { label: string; path: string }[] }) =>
-    chart.nodes[0].label === "start" && chart.nodes.some(node => node.path === "src/lib/store.ts")));
+  assert.ok(calls.some((chart: { firstLabel: string; paths: string[] }) =>
+    chart.firstLabel === "start" && chart.paths.includes("src/lib/store.ts")));
   assert.doesNotMatch(html, /<script[^>]+src="https?:/);
   assert.doesNotMatch(html, /data-mm-view=/);
   assert.match(runtime.storage.get(paths.markdown)!.toString("utf8"), /## Project Map/);

@@ -25,7 +25,9 @@ test("D2 compiles real branch routes and shares identical layouts without evalua
   assert.ok(report.layouts[layout].routes.every(route => route.length >= 2));
   const { script } = flowFragments(report, "fixture");
   assert.doesNotMatch(script, /secret|<script>alert/);
-  assert.equal(script.match(/<\/script>/g)?.length, 2);
+  assert.equal(script.match(/<\/script>/g)?.length, 4);
+  assert.match(script, /id="df-chart-0"/);
+  assert.match(script, /id="df-layout-0"/);
 });
 
 test("loops, catch handlers and early exits retain control flow without unrelated calls", () => {

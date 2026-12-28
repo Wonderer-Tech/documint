@@ -82,7 +82,8 @@ test("nested recursion, anonymous callbacks and direct IIFEs retain separate cal
   const target = graph.functions.find(f => f.name === "target")!;
   assert.ok(anonymous.every(f => graph.edges.some(e => e.from === f.id && e.to === target.id)));
   assert.ok(graph.edges.some(e => e.from === outer.id && e.to === anonymous[1].id));
-  assert.equal(graph.unresolved, 1);
+  assert.ok(graph.edges.some(e => e.from === outer.id && e.to === anonymous[0].id && e.sites.some(s => s.scheduled)));
+  assert.equal(graph.unresolved, 0);
 });
 
 test("ambiguous stars, unknown stars, type-only imports, duplicate module candidates and broken files are not guessed", () => {

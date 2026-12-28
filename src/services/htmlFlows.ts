@@ -6,13 +6,36 @@ export function flowFragments(report: FlowReport | undefined, nonce: string) {
     toc: "", styles: "", script: "",
     markup: report?.partial ? "<p>Flow layout unavailable. Explore the source map below.</p>" : "",
   };
-  const { api: _api, database: _database, history: _history, complexity: _complexity, deadCode: _deadCode, cycles: _cycles, security: _security, coverage: _coverage, architectureComparison: _architectureComparison, codeSearch: _codeSearch, ...flowData } = report;
-  const ids=new Map<string,string>();
-  const data = JSON.stringify(flowData,(key,value)=>{
-    if(key!=="dataId"||typeof value!=="string")return value;
-    if(!ids.has(value))ids.set(value,"d"+ids.size);
-    return ids.get(value);
-  }).replace(/</g, "\\u003c");
+  const ids = new Map<string, string>();
+  const compactId = (value: string) => {
+    if (!ids.has(value)) ids.set(value, "d" + ids.size);
+    return ids.get(value)!;
+  };
+  const encode = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
+  const chunkSize = 32;
+  const chunks = <T,>(name: string, values: T[]) => {
+    const output: string[] = [];
+    for (let offset = 0; offset < values.length; offset += chunkSize) {
+      output.push(`<script nonce="${nonce}" type="application/json" id="df-${name}-${offset / chunkSize}">${encode(values.slice(offset, offset + chunkSize))}</script>`);
+    }
+    return output.join("");
+  };
+  const charts = report.charts.map(({ nodes, edges, ...chart }) => ({
+    ...chart,
+    firstLabel: nodes[0]?.label,
+    firstCallId: nodes[0]?.callId,
+    firstPath: nodes[0]?.path,
+    paths: [...new Set(nodes.map(node => node.path))],
+    dataIds: chart.group === "Data flow"
+      ? [...new Set(nodes.flatMap(node => node.dataId ? [compactId(node.dataId)] : []))] : undefined,
+    hasEdges: edges.length > 0,
+  }));
+  const data = encode({ charts, impact: report.impact, chunkSize });
+  const details = report.charts.map(({ nodes, edges }) => ({
+    nodes: nodes.map(node => node.dataId ? { ...node, dataId: compactId(node.dataId) } : node),
+    edges,
+  }));
+  const payloads = chunks("chart", details) + chunks("layout", report.layouts);
   return {
     toc: '<ul><li><a class="toc-link level-1" href="#dm-flows"><span class="toc-text">Flow explorer</span></a></li></ul>',
     styles,
@@ -55,7 +78,7 @@ export function flowFragments(report: FlowReport | undefined, nonce: string) {
       ${report.journeyOmitted ? "<small>" + report.journeyOmitted + " additional entry candidates omitted from bounded journey previews. Explore the call graphs for details.</small>" : ""}
       ${report.partial ? "<small>Some diagrams were unavailable. See file notes for details.</small>" : ""}
     </section>`,
-    script: `<script nonce="${nonce}" type="application/json" id="df-data">${data}</script>
+    script: `<script nonce="${nonce}" type="application/json" id="df-data">${data}</script>${payloads}
     <script nonce="${nonce}">${flowScript}</script>`,
   };
 }

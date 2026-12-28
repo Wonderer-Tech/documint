@@ -777,12 +777,55 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     }
     return target?[{caller,target,line:lineOf(node),column:(node.loc?.start.column??0)+1,render:true}]:[];
   });
+  const arrayCallbackMethods = new Set(["map", "flatMap", "filter", "find", "findIndex",
+    "findLast", "findLastIndex", "some", "every", "forEach", "reduce", "reduceRight", "sort", "toSorted"]);
+  const arrayReturningMethods = new Set(["map", "flatMap", "filter", "slice", "concat", "toSorted", "toReversed"]);
+  const reactCallbacks = new Set(["startTransition", "useEffect", "useLayoutEffect", "useInsertionEffect", "useMemo"]);
+  const modifiedReceivers = new Set(receiverWrites.flatMap(({ node, scope }) => {
+    const receiver = unwrap(node);
+    const binding = receiver.type === "Identifier" ? lookup(scope, receiver.name) : undefined;
+    return binding ? [binding] : [];
+  }));
+  const runtimeCallbacks = new Set(["setTimeout", "setInterval", "queueMicrotask", "requestAnimationFrame"]);
+  function isArrayFactory(callee: t.Node, scope: Scope): boolean {
+    return callee.type === "MemberExpression" && callee.object.type === "Identifier" &&
+      callee.object.name === "Array" && global("Array", scope) &&
+      ["from", "of"].includes(propertyName(callee.property, callee.computed) ?? "");
+  }
+  function isArrayValue(node: t.Node, scope: Scope, depth = 0): boolean {
+    if (depth >= 16 || unsafe) return false;
+    node = unwrap(node);
+    if (node.type === "ArrayExpression") return true;
+    if (node.type === "Identifier") {
+      const binding = lookup(scope, node.name);
+      return !!binding?.alias && !binding.written && !modifiedReceivers.has(binding) && isArrayValue(binding.alias.node, binding.alias.scope, depth + 1);
+    }
+    if (node.type !== "CallExpression") return false;
+    const callee = unwrap(node.callee);
+    if (isArrayFactory(callee, scope)) return true;
+    return callee.type === "MemberExpression" &&
+      arrayReturningMethods.has(propertyName(callee.property, callee.computed) ?? "") &&
+      isArrayValue(callee.object, scope, depth + 1);
+  }
+  function callbackReference(node: t.CallExpression | t.OptionalCallExpression, scope: Scope, direct?: Reference) {
+    if (unsafe) return undefined;
+    const callee = unwrap(node.callee);
+    let callback: t.Node | undefined;
+    if (direct && "source" in direct && direct.source === "react" && reactCallbacks.has(direct.name)) {
+      callback = node.arguments[0];
+    } else if (callee.type === "Identifier" && runtimeCallbacks.has(callee.name) && global(callee.name, scope)) {
+      callback = node.arguments[0];
+    } else if (callee.type === "MemberExpression") {
+      const method = propertyName(callee.property, callee.computed) ?? "";
+      if (method === "from" && isArrayFactory(callee, scope)) callback = node.arguments[1];
+      else if (arrayCallbackMethods.has(method) && isArrayValue(callee.object, scope)) callback = node.arguments[0];
+    }
+    return callback ? reference(callback, scope) : undefined;
+  }
   const calls: CallFacts["calls"] = pending.map(({ caller, node, scope }) => {
     const direct = reference(node.callee, scope);
     const dispatch = direct ? undefined : actionStateReference(node.callee, scope);
-    const callback = node.arguments[0];
-    const scheduled = direct && "source" in direct && direct.source === "react" &&
-      direct.name === "startTransition" && callback && isFunction(callback) ? reference(callback, scope) : undefined;
+    const scheduled = callbackReference(node, scope, direct);
     return { caller, target: scheduled ?? dispatch ?? direct, line: lineOf(node),
       column: (node.loc?.start.column ?? 0) + 1, ...(dispatch ? { dispatch: true } : {}),
       ...(scheduled ? { scheduled: true } : {}) };
