@@ -20,7 +20,7 @@ export function securityFragments(report:FlowReport|undefined,nonce:string){
 export const securityScript=String.raw`
 (()=>{
   const root=document.getElementById('dm-security');if(!root)return;
-  const {findings,totals,coverage,omitted,sourceCount,sinkCount,unresolvedCalls,unresolvedCallBreakdown,rules,charts}=JSON.parse(document.getElementById('sv-data').textContent);
+  const {findings,totals,coverage,omitted,sourceCount,sinkCount,unresolvedCalls,unresolvedCallBreakdown,dynamicReceiverBreakdown,rules,charts}=JSON.parse(document.getElementById('sv-data').textContent);
   const get=k=>root.querySelector('[data-sv="'+k+'"]');
   const make=(tag,text,p,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;p.appendChild(e);return e;};
   const button=(text,p,fn)=>{const b=make('button',text,p);b.type='button';b.onclick=fn;return b;};
@@ -34,7 +34,15 @@ export const securityScript=String.raw`
     make('summary','Unresolved call breakdown',breakdown);
     const rows=make('ul',undefined,breakdown);
     const reasons={externalImport:'External import',dynamicReceiver:'Dynamic receiver',localBinding:'Unresolved local binding or import',ambiguousSite:'Ambiguous call-site coordinates',missingSignature:'Resolved callee with no data-flow signature'};
-    for(const [key,label] of Object.entries(reasons))make('li',label+' · '+unresolvedCallBreakdown[key],rows);
+    for(const [key,label] of Object.entries(reasons)){
+      const row=make('li',undefined,rows);
+      make('span',label+' · '+unresolvedCallBreakdown[key],row);
+      if(key!=='dynamicReceiver'||!unresolvedCallBreakdown[key]||!dynamicReceiverBreakdown)continue;
+      const receiverRows=make('ul',undefined,row);
+      const receiverLabels={runtime:'Runtime global',imported:'Imported binding',produced:'Call, constructor or awaited result',property:'Property access',literal:'Literal receiver',unknown:'Unproven receiver'};
+      for(const [kind,caption] of Object.entries(receiverLabels))
+        make('li',caption+' · '+dynamicReceiverBreakdown[kind],receiverRows);
+    }
   }
   for(const [key,value] of Object.entries(rules)){const o=make('option',value.title,rule);o.value=key;}
   const traceSteps = (${securityTraceSteps.toString()});

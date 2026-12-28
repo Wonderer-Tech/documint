@@ -7,7 +7,7 @@ import {normalizeProjectPath as norm} from "./structuralModule";
 export type SecuritySeverity="high"|"medium"|"review";
 export interface SecurityStep extends DataSite { label:string; relation?:string;transfer?:DataSite }
 export interface SecurityFinding extends DataSite {id:string;rule:SecurityRule;label:string;severity:SecuritySeverity;kind:"trace"|"direct";source?:{path:string;line:number;column:number;label:string;category:SecurityCategory};steps:SecurityStep[];omittedSteps:number}
-export interface SecurityReport {findings:SecurityFinding[];totals:Record<SecuritySeverity,number>;coverage:{path:string;language:string;state:SecurityFacts["state"];method:string;reason?:string}[];omitted:number;sourceCount:number;sinkCount:number;unresolvedCalls:number;unresolvedCallBreakdown?:DataGraph["unresolvedCallBreakdown"]}
+export interface SecurityReport {findings:SecurityFinding[];totals:Record<SecuritySeverity,number>;coverage:{path:string;language:string;state:SecurityFacts["state"];method:string;reason?:string}[];omitted:number;sourceCount:number;sinkCount:number;unresolvedCalls:number;unresolvedCallBreakdown?:DataGraph["unresolvedCallBreakdown"];dynamicReceiverBreakdown?:DataGraph["dynamicReceiverBreakdown"]}
 export const SECURITY_TRACE_PAGE_EDGES = 12;
 export const MAX_SECURITY_FINDINGS=600,MAX_SECURITY_STEPS=80,MAX_SECURITY_CHARTS=240;
 export const securityRules:Record<SecurityRule,{title:string;advice:string;severity:SecuritySeverity;category?:SecurityCategory}>={
@@ -28,7 +28,7 @@ export const securityRules:Record<SecurityRule,{title:string;advice:string;sever
 };
 const order=(a:DataSite,b:DataSite)=>a.path.localeCompare(b.path)||a.line-b.line||a.column-b.column;
 export function buildSecurityReport(project:ProjectAnalysis):SecurityReport{
-  const report:SecurityReport={findings:[],totals:{high:0,medium:0,review:0},coverage:[],omitted:0,sourceCount:0,sinkCount:0,unresolvedCalls:project.dataGraph?.unresolvedCalls??0,unresolvedCallBreakdown:project.dataGraph?.unresolvedCallBreakdown};
+  const report:SecurityReport={findings:[],totals:{high:0,medium:0,review:0},coverage:[],omitted:0,sourceCount:0,sinkCount:0,unresolvedCalls:project.dataGraph?.unresolvedCalls??0,unresolvedCallBreakdown:project.dataGraph?.unresolvedCallBreakdown,dynamicReceiverBreakdown:project.dataGraph?.dynamicReceiverBreakdown};
   const entries=new Map<string,Set<string>>();
   for(const e of project.callGraph?.entries??[])for(const t of e.targets){
     const kind=e.kind==="route"?"route":e.kind==="dom"||e.kind==="jsx"?"event":undefined;

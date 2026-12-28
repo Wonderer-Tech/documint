@@ -212,3 +212,63 @@ test("array callback edges are invalidated through a chain of receiver aliases",
   assert.equal(graph.edges.some(e => e.from === run.id), false);
   assert.equal(graph.unresolvedSites?.[Object.keys(graph.unresolvedSites)[0]], "dynamicReceiver");
 });
+
+test("runtime-created arrays and dynamic imports link only source-backed callbacks", () => {
+  const graph = analyze({ "app.ts": `
+    function visitEntry() {}
+    function loaded() {}
+    function unexpected() {}
+    export function run(input: object, widget: any) {
+      const entries = Object.entries(input);
+      entries.forEach(visitEntry);
+      Object["keys"](input)?.map(visitEntry);
+      import("./somewhere").then(loaded);
+      globalThis.setTimeout(loaded, 0);
+      window.addEventListener("load", loaded);
+      widget.then(unexpected);
+    }
+    export function shadow(Object: any, input: object) {
+      Object.entries(input).map(unexpected);
+    }
+  ` });
+  assert.deepEqual(names(graph), [
+    ["app.ts:run", "app.ts:visitEntry", 2],
+    ["app.ts:run", "app.ts:loaded", 3],
+  ]);
+  assert.ok(graph.edges.every(edge => edge.sites.every(site => site.scheduled)));
+});
+
+test("known intrinsic mutations suppress callback edges for the affected receivers", () => {
+  const graph = analyze({ "app.ts": `
+    function callback() {}
+    const O = Object;
+    O.entries = custom;
+    Reflect.defineProperty(Promise.prototype, "then", definition);
+    Object.entries({}).map(callback);
+    import("./somewhere").then(callback);
+  ` });
+  assert.equal(graph.edges.length, 0);
+});
+
+test("promise callbacks link across imports only when the exact callee returns a native promise", () => {
+  const graph = analyze({
+    "load.ts": "export async function load() {} export function sync() {} export async function* stream() {}",
+    "patch.ts": "Promise.prototype.then = custom; export async function patched() {}",
+    "app.ts": `
+      import { load, sync, stream } from "./load";
+      import { patched } from "./patch";
+      function onFailure() {}
+      function unexpected() {}
+      export function run() {
+        load().catch(onFailure);
+        sync().then(unexpected);
+        stream().then(unexpected);
+        patched().then(unexpected);
+      }
+    `,
+  });
+  const edges = graph.edges.filter(edge => edge.sites.some(site => site.scheduled));
+  const failure = graph.functions.find(fn => fn.name === "onFailure");
+  assert.deepEqual(edges.map(edge => edge.to), [failure?.id]);
+  assert.equal(Object.values(graph.unresolvedSites ?? {}).filter(reason => reason === "dynamicReceiver").length, 3);
+});

@@ -168,3 +168,22 @@ test("nested calls sharing a starting column link the inner call by AST range", 
   assert.equal(data.unresolvedCallBreakdown?.dynamicReceiver, 1);
   assert.equal(data.unresolvedCallBreakdown?.ambiguousSite, 0);
 });
+
+test("dynamic receiver origin breakdown accounts for each unresolved member call", () => {
+  const { data } = graph({ "app.ts": `
+    import {client} from "vendor";
+    export function run(input: any, create: () => any) {
+      const api = client;
+      api.send(input);
+      Math.floor(input);
+      create().send(input);
+      input.client.send(input);
+      /x/.test(input);
+      input.send();
+    }
+  ` });
+  assert.equal(data.unresolvedCallBreakdown.dynamicReceiver, 6);
+  assert.deepEqual(data.dynamicReceiverBreakdown, {
+    runtime: 1, imported: 1, produced: 1, property: 1, literal: 1, unknown: 1,
+  });
+});

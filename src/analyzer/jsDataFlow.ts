@@ -2,7 +2,7 @@
 // masked; no values are evaluated and no runtime ordering is inferred.
 import { relativeModulePath } from "./jsModuleResolution";
 import type * as t from "@babel/types";
-import type { CallGraph, CallFunction, UnresolvedCallReason } from "./jsCallGraph";
+import type { CallGraph, CallFunction, DynamicReceiverKind, UnresolvedCallReason } from "./jsCallGraph";
 
 export type DataKind = "binding" | "parameter" | "expression" | "argument" | "result" | "return";
 export interface DataNode {
@@ -16,7 +16,7 @@ interface DataSignature { owner: string; parameters: string[][]; rest?: number; 
 type DataExport = string | { source: string; name: string };
 interface DataImport { source: string; name: string; local: string; site: DataSite }
 export interface DataFacts { path: string; imports: DataImport[]; exports: { name: string; target?: DataExport }[]; stars: string[]; nodes: DataNode[]; edges: DataEdge[]; calls: DataCall[]; signatures: DataSignature[] }
-export interface DataGraph { nodes: DataNode[]; edges: DataEdge[]; functions: CallFunction[]; unresolvedCalls: number; unresolvedCallBreakdown?: Record<UnresolvedCallReason, number> }
+export interface DataGraph { nodes: DataNode[]; edges: DataEdge[]; functions: CallFunction[]; unresolvedCalls: number; unresolvedCallBreakdown?: Record<UnresolvedCallReason, number>; dynamicReceiverBreakdown?: Record<DynamicReceiverKind, number> }
 
 export function callSiteKey(caller: string, line: number, column: number, range?: CallRange): string {
   return JSON.stringify(range ? [caller, "range", ...range] : [caller, line, column]);
@@ -230,6 +230,9 @@ export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: st
   const unresolvedCallBreakdown: Record<UnresolvedCallReason, number> = {
     externalImport: 0, dynamicReceiver: 0, localBinding: 0, ambiguousSite: 0, missingSignature: 0,
   };
+  const dynamicReceiverBreakdown: Record<DynamicReceiverKind, number> = {
+    runtime: 0, imported: 0, produced: 0, property: 0, literal: 0, unknown: 0,
+  };
   // Keep the ambiguity guard for parser facts without a usable source range.
   const occurrences = new Map<string, number>();
   for (const fact of facts) for (const call of fact.calls) {
@@ -246,6 +249,7 @@ export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: st
       const reason = occurrences.get(key) !== 1 ? "ambiguousSite"
         : target ? "missingSignature" : graph.unresolvedSites?.[key] ?? "localBinding";
       unresolvedCallBreakdown[reason]++;
+      if (reason === "dynamicReceiver") dynamicReceiverBreakdown[graph.dynamicReceiverSites?.[key] ?? "unknown"]++;
       continue;
     }
     for (const [i, arg] of call.args.entries()) {
@@ -260,5 +264,5 @@ export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: st
       from: value, to: call.result, label: signature.async ? "promised value" : "result", site: call.site,
     });
   }
-  return { nodes, edges, functions: graph.functions, unresolvedCalls, unresolvedCallBreakdown };
+  return { nodes, edges, functions: graph.functions, unresolvedCalls, unresolvedCallBreakdown, dynamicReceiverBreakdown };
 }
