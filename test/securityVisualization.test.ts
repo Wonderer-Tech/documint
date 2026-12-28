@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {runInNewContext} from "node:vm";
 import {SourceAnalyzer} from "../src/analyzer/sourceAnalyzer";
 import {analyzeLanguageFlows} from "../src/analyzer/languageFlows";
-import {buildSecurityReport,securityCharts} from "../src/services/securityReport";
+import {buildSecurityReport,securityCharts,securityTraceSteps} from "../src/services/securityReport";
 import {buildFlowReport} from "../src/services/d2Flows";
 import {securityFragments,securityScript} from "../src/services/htmlSecurity";
 import {IncrementalDocumentation} from "../src/services/incrementalDocumentation";
@@ -113,7 +113,12 @@ test("bounded graph traversal is cycle-safe and retains evidence for long source
  const project={files:[{path:"a.ts",language:"typescript",imports:[],symbols:[],todos:[],securityFacts:{state:"measured" as const,method:"fixture",sources:[{...site,node:"0",category:"untrusted" as const,label:"request"}],sinks:[{...site,node:String(n-1),rule:"sql" as const,label:"query"}],direct:[],omitted:0}}],entryPoints:[],externalDependencies:[],internalDependencies:[],dataGraph:{nodes,edges,functions:[],unresolvedCalls:0}};
  const r=buildSecurityReport(project);assert.equal(r.findings.length,1);
  assert.equal(r.findings[0].steps.length,80);assert.equal(r.findings[0].omittedSteps,n-80);
- assert.ok([...securityCharts(r)].every(c=>c.nodes.length<=13&&c.edges.length<=12));
+ const charts = [...securityCharts(r)];
+ const steps = securityTraceSteps(r.findings[0]);
+ assert.ok(charts.every(c=>c.nodes.length<=13&&c.edges.length<=12));
+ assert.deepEqual(charts.flatMap((chart, index) => chart.nodes.slice(index ? 1 : 0).map(node => node.label)),
+   steps.map(step => step.label));
+ assert.equal(steps[steps.length - 1].label, "query");
 });
 test("real offline HTML security explorer filters findings, links evidence and opens D2 without literal disclosure",async()=>{
  const project=new SourceAnalyzer().analyzeProject(fixture);

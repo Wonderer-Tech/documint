@@ -1,5 +1,5 @@
 import type { FlowReport } from "./d2Flows";
-import { securityRules } from "./securityReport";
+import { SECURITY_TRACE_PAGE_EDGES, securityRules, securityTraceSteps } from "./securityReport";
 
 export function securityFragments(report:FlowReport|undefined,nonce:string){
   if(!report?.security)return {toc:"",markup:"",styles:"",script:""};
@@ -30,6 +30,7 @@ export const securityScript=String.raw`
   const cb=button(undefined,summary,()=>{severity.value='coverage';refresh();});make('strong',coverage.filter(f=>f.state==='measured'||f.state==='limited').length+' / '+coverage.length,cb);make('span','Files checked',cb);
   make('p',sourceCount+' tracked sources · '+sinkCount+' recognized sink sites · '+unresolvedCalls+' unresolved graph calls'+(omitted?' · '+omitted+' findings omitted by safety limits':''),summary,'sv-note');
   for(const [key,value] of Object.entries(rules)){const o=make('option',value.title,rule);o.value=key;}
+  const traceSteps = (${securityTraceSteps.toString()});
   let filtered=[],selected,page=0,tracePage=0;const size=24;
   function source(p,path,line,caption){
     const parts=path.replace(/\\/g,'/').split('/');
@@ -60,10 +61,10 @@ export const securityScript=String.raw`
       make('h4','Source → sink',detail);
       source(detail,f.source.path,f.source.line,f.source.label);
       if(f.omittedSteps)make('p',f.omittedSteps+' earlier dependency steps omitted; retained graph starts at an intermediate node.',detail,'sv-note');
-      const steps=f.steps,per=12,pages=Math.max(1,Math.ceil(steps.length/per));tracePage=Math.max(0,Math.min(tracePage,pages-1));
+      const steps=traceSteps(f),per=${SECURITY_TRACE_PAGE_EDGES},pages=Math.max(1,Math.ceil((steps.length-1)/per));tracePage=Math.max(0,Math.min(tracePage,pages-1));
       const path=make('div',undefined,detail,'sv-path');
-      for(const [i,s] of steps.slice(tracePage*per,(tracePage+1)*per).entries()){
-        if(i||tracePage)make('span','↓ '+(s.relation||'dependency'),path,'sv-arrow');
+      for(const [i,s] of steps.slice(tracePage*per,(tracePage+1)*per+1).entries()){
+        if(i)make('span','↓ '+(s.relation||'dependency'),path,'sv-arrow');
         const row=make('div',undefined,path,'sv-node');make('strong',s.label,row);source(row,s.path,s.line);
         if(s.transfer)source(row,s.transfer.path,s.transfer.line,'Transfer');
       }

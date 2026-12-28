@@ -8,6 +8,7 @@ export type SecuritySeverity="high"|"medium"|"review";
 export interface SecurityStep extends DataSite { label:string; relation?:string;transfer?:DataSite }
 export interface SecurityFinding extends DataSite {id:string;rule:SecurityRule;label:string;severity:SecuritySeverity;kind:"trace"|"direct";source?:{path:string;line:number;column:number;label:string;category:SecurityCategory};steps:SecurityStep[];omittedSteps:number}
 export interface SecurityReport {findings:SecurityFinding[];totals:Record<SecuritySeverity,number>;coverage:{path:string;language:string;state:SecurityFacts["state"];method:string;reason?:string}[];omitted:number;sourceCount:number;sinkCount:number;unresolvedCalls:number}
+export const SECURITY_TRACE_PAGE_EDGES = 12;
 export const MAX_SECURITY_FINDINGS=600,MAX_SECURITY_STEPS=80,MAX_SECURITY_CHARTS=240;
 export const securityRules:Record<SecurityRule,{title:string;advice:string;severity:SecuritySeverity;category?:SecurityCategory}>={
   "hardcoded-credential":{title:"Hardcoded credential candidate",advice:"Review whether this is a real credential. Remove real secrets from source, rotate exposed credentials and use a secret store.",severity:"high"},
@@ -110,20 +111,28 @@ export function buildSecurityReport(project:ProjectAnalysis):SecurityReport{
   report.findings=traces.sort((a,b)=>rank[a.severity]-rank[b.severity]||order(a,b)||a.rule.localeCompare(b.rule)).slice(0,MAX_SECURITY_FINDINGS).map((f,i)=>({...f,id:"sec-"+(i+1)}));
   return report;
 }
+export function securityTraceSteps(finding: SecurityFinding): SecurityStep[] {
+  const steps = finding.steps.map((step, index) => ({
+    ...step, label: index === 0 && !finding.omittedSteps ? finding.source?.label ?? step.label : step.label,
+  }));
+  steps.push({path:finding.path,line:finding.line,column:finding.column,label:finding.label,relation:"sink"});
+  return steps;
+}
+
 export function* securityCharts(report:SecurityReport):Generator<Flow & {group:string}>{
   let emitted=0;
   for(const f of report.findings){
     if(f.kind!=="trace"||!f.source||!f.steps.length)continue;
     // Each page contains actual adjacent dependency steps. Never join a
     // truncated path directly to the original source.
-    const seq=f.steps.map((s,i)=>({...s,label:i===0&&!f.omittedSteps?f.source!.label:s.label}));
-    seq.push({path:f.path,line:f.line,column:f.column,label:f.label,relation:"sink"});
-    const pageCount=Math.ceil((seq.length-1)/12);
+    const seq=securityTraceSteps(f);
+    const per=SECURITY_TRACE_PAGE_EDGES;
+    const pageCount=Math.ceil((seq.length-1)/per);
     for(let i=0;i<pageCount;i++){
       if(emitted++>=MAX_SECURITY_CHARTS)return;
-      const page=seq.slice(i*12,i*12+13);
+      const page=seq.slice(i*per,(i+1)*per+1);
       yield {group:"Security",securityId:f.id,securityPage:i,title:securityRules[f.rule].title+" · "+norm(f.path)+":"+f.line+(pageCount>1?" · "+(i+1)+"/"+pageCount:""),
-        nodes:page.map((s,j)=>({label:s.label,path:norm(s.path),line:s.line,kind:j===0?"start":i*12+j===seq.length-1?"error":"action"})),
+        nodes:page.map((s,j)=>({label:s.label,path:norm(s.path),line:s.line,kind:j===0?"start":i*per+j===seq.length-1?"error":"action"})),
         edges:page.slice(1).map((s,j)=>({from:j,to:j+1,label:s.relation??"value dependency",dataSite:{path:norm(s.transfer?.path??s.path),line:s.transfer?.line??s.line,column:s.transfer?.column??s.column}}))};
     }
   }

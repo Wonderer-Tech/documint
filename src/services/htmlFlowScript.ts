@@ -132,18 +132,22 @@ export const flowScript = String.raw`
     get('docs').href = '#' + headings.get(path);
     const impactFunction = node.callId || chart.functionId;
     const impactTarget = impactOptions.get(JSON.stringify([impactFunction ? 'function' : 'file',impactFunction || path]));
+    const currentChart = Number(picker.value);
+    const tracePages = chart.group === 'Data flow' ? dataPages.get(node.dataId) || [] : [];
+    const nextTracePage = tracePages.length > 1 ? tracePages[(tracePages.indexOf(currentChart) + 1) % tracePages.length] : -1;
     const target = chart.group === 'Change impact' ? (impactTarget === Number(picker.value) ? -1 : impactTarget ?? -1) : chart.group === 'Calls' ? (callFocus.get(node.callId) ?? -1) :
-      chart.group === 'Data flow' ? (dataPages.get(node.dataId)?.find(i => charts[i] !== chart) ?? -1) :
+      chart.group === 'Data flow' ? nextTracePage :
       (related.get(path)?.find(i => charts[i] !== chart) ?? -1);
     get('open').textContent = chart.group === 'Change impact' ? 'Inspect impact' : chart.group === 'Calls' ? 'Explore calls' : chart.group === 'Data flow' ? 'Explore data' : 'Open flow';
     get('open').hidden = chart.group === 'Architecture comparison' || target < 0 || charts[target] === chart || chart.group === 'Execution' || chart.group === 'Feature journey' || chart.group === 'Change impact';
-    get('open').onclick = () => {
-      search.value = ''; populate(target);
+    const openRelated = destination => {
+      search.value = ''; populate(destination);
       if (chart.group === 'Data flow' && node.dataId) {
         const index = chart.nodes.findIndex(n => n.dataId === node.dataId);
         if (index >= 0) show(index);
       }
     };
+    get('open').onclick = () => openRelated(target);
     const choices = get('choices'), edges = outgoing();
     choices.replaceChildren();
     if (chart.group === 'Calls') {
@@ -167,7 +171,7 @@ export const flowScript = String.raw`
         }
         if (option.callSites.length > 5) choices.append('+' + (option.callSites.length - 5) + ' more call sites');
       }
-    } else if (['Feature journey','Business workflow','React hierarchy','Server actions','Form workflow','Business workflow'].includes(chart.group)) {
+    } else if (['Feature journey','Business workflow','React hierarchy','Server actions','Form workflow'].includes(chart.group)) {
       for (const option of edges) {
         const peer = chart.nodes[option.to];
         const button = document.createElement('button');
@@ -246,6 +250,14 @@ export const flowScript = String.raw`
         button.onclick = () => step(option);
         choices.append(button);
       }
+    }
+    if (tracePages.length > 2) {
+      const select = document.createElement('select');
+      select.setAttribute('aria-label', 'Value trace diagram');
+      for (const page of tracePages) select.append(new Option(charts[page].title, String(page)));
+      select.value = String(currentChart);
+      select.onchange = () => openRelated(Number(select.value));
+      choices.append(select);
     }
     if (chart.group !== 'Change impact' && impactTarget !== undefined) {
       const button = document.createElement('button');
