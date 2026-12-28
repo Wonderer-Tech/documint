@@ -1,0 +1,118 @@
+// Driver contracts represented separately from local source functions. A known
+// driver method can identify a receiver without supplying a local function body.
+export type CallReference = { id: string } | { source: string; name: string };
+
+export const mongoMethods = new Map<string, ReadonlyMap<string, MongoValue>>([
+  ["MongoClient", new Map([["db", "Db"], ["connect", "promise:MongoClient"], ["close", "promise:unknown"]])],
+  ["Db", new Map([["collection", "Collection"]])],
+  ["Collection", new Map([
+    ["find", "FindCursor"], ["aggregate", "AggregationCursor"],
+    ["findOne", "promise:unknown"], ["countDocuments", "promise:unknown"],
+    ["insertOne", "promise:unknown"], ["updateOne", "promise:unknown"],
+    ["deleteOne", "promise:unknown"], ["createIndex", "promise:unknown"],
+  ])],
+  ["FindCursor", new Map([
+    ["sort", "FindCursor"], ["limit", "FindCursor"], ["skip", "FindCursor"],
+    ["project", "FindCursor"], ["toArray", "promise:array"],
+  ])],
+  ["AggregationCursor", new Map([
+    ["sort", "AggregationCursor"], ["limit", "AggregationCursor"], ["skip", "AggregationCursor"],
+    ["project", "AggregationCursor"], ["toArray", "promise:array"],
+  ])],
+]);
+
+type DriverValue = "MongoClient" | "Db" | "Collection" | "FindCursor" | "AggregationCursor";
+type Value = DriverValue | "array" | "unknown";
+export type MongoValue = Value | `promise:${Value}`;
+export const mongoArrayMethods = new Set(["map", "filter", "flatMap", "slice", "concat", "toSorted", "toReversed"]);
+
+export const mongoChainMethods = new Set([
+  ...[...mongoMethods.values()].flatMap(methods => [...methods.keys()]), ...mongoArrayMethods,
+]);
+
+export type MongoExpression =
+  | { kind: "client" }
+  | { kind: "call"; target: CallReference }
+  | { kind: "await"; value: MongoExpression }
+  | { kind: "method"; name: string; value: MongoExpression }
+  | { kind: "declaredDb"; client: MongoExpression };
+
+export interface MongoFunctionEvidence {
+  async: boolean;
+  returns: MongoExpression[];
+}
+export interface MongoCallSite {
+  target: string;
+  path: string;
+  line: number;
+  column: number;
+}
+
+interface FunctionEvidence {
+  path: string;
+  mongoResult?: MongoFunctionEvidence;
+  cachedMongoClient?: boolean;
+  arrayResult?: "sync" | "async";
+}
+
+export function createMongoValueResolver(
+  resolve: (path: string, target: CallReference) => FunctionEvidence | undefined,
+  isDriver: (path: string) => boolean,
+) {
+  const memo = new Map<FunctionEvidence, MongoValue>();
+  function prove(
+    path: string, expression: MongoExpression, seen: Set<FunctionEvidence>, budget: { remaining: number },
+  ): MongoValue | undefined {
+    if (--budget.remaining < 0) return;
+    switch (expression.kind) {
+      case "client":
+        return isDriver(path) ? "MongoClient" : undefined;
+      case "await": {
+        const result = prove(path, expression.value, seen, budget);
+        return result?.startsWith("promise:") ? result.slice("promise:".length) as Value : result;
+      }
+      case "declaredDb": {
+        if (!isDriver(path)) return;
+        const client = prove(path, expression.client, seen, budget);
+        if (client === "MongoClient") return "Db";
+        // For a typed Db boundary backed by a cached client, corroborate the
+        // driver import with the exact factory's constructor-backed cache writes.
+        const source = expression.client.kind === "await" ? expression.client.value : undefined;
+        if (source?.kind === "call") {
+          const factory = resolve(path, source.target);
+          if (factory?.cachedMongoClient && isDriver(factory.path)) return "Db";
+        }
+        return;
+      }
+      case "method": {
+        const value = prove(path, expression.value, seen, budget);
+        if (value === "array" && mongoArrayMethods.has(expression.name)) return "array";
+        return value ? mongoMethods.get(value)?.get(expression.name) : undefined;
+      }
+      case "call": {
+        const fn = resolve(path, expression.target);
+        if (!fn) return;
+        if (fn.arrayResult) return fn.arrayResult === "async" ? "promise:array" : "array";
+        const cached = memo.get(fn);
+        if (cached) return cached;
+        if (!fn.mongoResult || seen.has(fn) || seen.size >= 32) return;
+        seen.add(fn);
+        let result: MongoValue | undefined;
+        for (const returned of fn.mongoResult.returns) {
+          const value = prove(fn.path, returned, seen, budget);
+          const next = fn.mongoResult.async && value && !value.startsWith("promise:")
+            ? `promise:${value as Value}` as MongoValue : value;
+          if (!next || (result && result !== next)) {
+            result = undefined;
+            break;
+          }
+          result = next;
+        }
+        seen.delete(fn);
+        if (result) memo.set(fn, result);
+        return result;
+      }
+    }
+  }
+  return (path: string, expression: MongoExpression) => prove(path, expression, new Set(), { remaining: 256 });
+}

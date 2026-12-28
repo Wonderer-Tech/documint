@@ -20,7 +20,7 @@ export function securityFragments(report:FlowReport|undefined,nonce:string){
 export const securityScript=String.raw`
 (()=>{
   const root=document.getElementById('dm-security');if(!root)return;
-  const {findings,totals,coverage,omitted,sourceCount,sinkCount,unresolvedCalls,unresolvedCallBreakdown,dynamicReceiverBreakdown,producedReceiverBreakdown,rules,charts}=JSON.parse(document.getElementById('sv-data').textContent);
+  const {findings,totals,coverage,omitted,sourceCount,sinkCount,unresolvedCalls,unresolvedCallBreakdown,dynamicReceiverBreakdown,producedReceiverBreakdown,callResultBreakdown,mongoCalls,rules,charts}=JSON.parse(document.getElementById('sv-data').textContent);
   const get=k=>root.querySelector('[data-sv="'+k+'"]');
   const make=(tag,text,p,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;p.appendChild(e);return e;};
   const button=(text,p,fn)=>{const b=make('button',text,p);b.type='button';b.onclick=fn;return b;};
@@ -46,9 +46,25 @@ export const securityScript=String.raw`
         if(kind!=='produced'||!dynamicReceiverBreakdown[kind]||!producedReceiverBreakdown)continue;
         const producerRows=make('ul',undefined,receiver);
         const producerLabels={call:'Call result',constructor:'Constructor result',awaited:'Awaited result',dynamicImport:'Dynamic import result'};
-        for(const [origin,title] of Object.entries(producerLabels))
-          make('li',title+' · '+producedReceiverBreakdown[origin],producerRows);
+        for(const [origin,title] of Object.entries(producerLabels)){
+          const producer=make('li',undefined,producerRows);
+          make('span',title+' · '+producedReceiverBreakdown[origin],producer);
+          if(origin!=='call'||!producedReceiverBreakdown.call||!callResultBreakdown)continue;
+          const methodRows=make('ul',undefined,producer);
+          const names={arrayNamed:'Array-like method name',stringNamed:'String-like method name',cursorNamed:'Cursor-like method name',other:'Other method name'};
+          for(const [key,label] of Object.entries(names))make('li',label+' · '+callResultBreakdown[key],methodRows);
+        }
       }
+    }
+  }
+  if(mongoCalls?.length){
+    const driver=make('details',undefined,summary,'sv-note');
+    make('summary','MongoDB driver calls · '+mongoCalls.reduce((total,row)=>total+row.count,0),driver);
+    const rows=make('ul',undefined,driver);
+    for(const {target,count,example} of mongoCalls){
+      const row=make('li',undefined,rows);
+      make('span',target+' · '+count+' ',row);
+      source(row,example.path,example.line,'Source example');
     }
   }
   for(const [key,value] of Object.entries(rules)){const o=make('option',value.title,rule);o.value=key;}

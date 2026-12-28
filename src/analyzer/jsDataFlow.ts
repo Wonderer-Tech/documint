@@ -2,7 +2,8 @@
 // masked; no values are evaluated and no runtime ordering is inferred.
 import { relativeModulePath } from "./jsModuleResolution";
 import type * as t from "@babel/types";
-import type { CallGraph, CallFunction, DynamicReceiverKind, ProducedReceiverKind, UnresolvedCallReason } from "./jsCallGraph";
+import type { MongoCallSite } from "./mongoCallEvidence";
+import type { CallGraph, CallFunction, CallResultKind, DynamicReceiverKind, ProducedReceiverKind, UnresolvedCallReason } from "./jsCallGraph";
 
 export type DataKind = "binding" | "parameter" | "expression" | "argument" | "result" | "return";
 export interface DataNode {
@@ -16,7 +17,8 @@ interface DataSignature { owner: string; parameters: string[][]; rest?: number; 
 type DataExport = string | { source: string; name: string };
 interface DataImport { source: string; name: string; local: string; site: DataSite }
 export interface DataFacts { path: string; imports: DataImport[]; exports: { name: string; target?: DataExport }[]; stars: string[]; nodes: DataNode[]; edges: DataEdge[]; calls: DataCall[]; signatures: DataSignature[] }
-export interface DataGraph { nodes: DataNode[]; edges: DataEdge[]; functions: CallFunction[]; unresolvedCalls: number; unresolvedCallBreakdown?: Record<UnresolvedCallReason, number>; dynamicReceiverBreakdown?: Record<DynamicReceiverKind, number>; producedReceiverBreakdown?: Record<ProducedReceiverKind, number> }
+export type MongoCallSummary = { target: string; count: number; example: DataSite };
+export interface DataGraph { nodes: DataNode[]; edges: DataEdge[]; functions: CallFunction[]; unresolvedCalls: number; unresolvedCallBreakdown?: Record<UnresolvedCallReason, number>; dynamicReceiverBreakdown?: Record<DynamicReceiverKind, number>; producedReceiverBreakdown?: Record<ProducedReceiverKind, number>; callResultBreakdown?: Record<CallResultKind, number>; mongoCalls?: MongoCallSummary[] }
 
 export function callSiteKey(caller: string, line: number, column: number, range?: CallRange): string {
   return JSON.stringify(range ? [caller, "range", ...range] : [caller, line, column]);
@@ -236,6 +238,15 @@ export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: st
   const producedReceiverBreakdown: Record<ProducedReceiverKind, number> = {
     call: 0, constructor: 0, awaited: 0, dynamicImport: 0,
   };
+  const callResultBreakdown: Record<CallResultKind, number> = {
+    arrayNamed: 0, stringNamed: 0, cursorNamed: 0, other: 0,
+  };
+  const mongoCalls = new Map<string, MongoCallSummary>();
+  function retainMongoCall({ target, path, line, column }: MongoCallSite) {
+    const existing = mongoCalls.get(target);
+    if (existing) existing.count++;
+    else mongoCalls.set(target, { target, count: 1, example: { path, line, column } });
+  }
   // Keep the ambiguity guard for parser facts without a usable source range.
   const occurrences = new Map<string, number>();
   for (const fact of facts) for (const call of fact.calls) {
@@ -246,6 +257,11 @@ export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: st
     const key = callSiteKey(call.caller, call.site.line, call.site.column, call.range);
     const target = occurrences.get(key) === 1 ? calls.get(key) : undefined;
     if (target?.scheduled) continue;
+    const mongo = occurrences.get(key) === 1 ? graph.mongoCallSites?.[key] : undefined;
+    if (mongo) {
+      retainMongoCall(mongo);
+      continue;
+    }
     const signature = target && signatures.get(target.target);
     if (!signature) {
       unresolvedCalls++;
@@ -256,6 +272,7 @@ export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: st
         const origin = graph.dynamicReceiverSites?.[key] ?? "unknown";
         if (origin === "call" || origin === "constructor" || origin === "awaited" || origin === "dynamicImport") {
           producedReceiverBreakdown[origin]++;
+          if (origin === "call") callResultBreakdown[graph.callResultSites?.[key] ?? "other"]++;
           dynamicReceiverBreakdown.produced++;
         } else dynamicReceiverBreakdown[origin]++;
       }
@@ -273,5 +290,6 @@ export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: st
       from: value, to: call.result, label: signature.async ? "promised value" : "result", site: call.site,
     });
   }
-  return { nodes, edges, functions: graph.functions, unresolvedCalls, unresolvedCallBreakdown, dynamicReceiverBreakdown, producedReceiverBreakdown };
+  return { nodes, edges, functions: graph.functions, unresolvedCalls, unresolvedCallBreakdown, dynamicReceiverBreakdown, producedReceiverBreakdown, callResultBreakdown,
+    mongoCalls: [...mongoCalls.values()].sort((a, b) => a.target.localeCompare(b.target)) };
 }

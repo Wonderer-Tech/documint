@@ -3,13 +3,14 @@ import { collectDependencyFacts, dependencySite, literalModule, type DependencyF
 import { babelSite, babelUnreachable, deadFacts, moduleUses, type DeadFacts, type DeadSite } from "./deadCode";
 import { type HttpMethod, HTTP_METHODS, safeApiPattern, safeApiName, type ApiRouteRegistration, type ResolvedApiRoute, type ApiRouteFacts, type ApiRouter, type ApiRouterRef, type ApiHandlerEvidence, type ApiRequestLocation, type ApiResponseEvidence } from "./apiEvidence";
 import { callRange, callSiteKey, DataCollector, type CallRange, type DataFacts } from "./jsDataFlow";
+import { createMongoValueResolver, mongoChainMethods, mongoMethods, type CallReference, type MongoCallSite, type MongoExpression, type MongoFunctionEvidence } from "./mongoCallEvidence";
 import { relativeModulePath } from "./jsModuleResolution";
 import { VISITOR_KEYS, isReferenced } from "@babel/types";
 import type * as t from "@babel/types";
 import type { ProjectAnalysis } from "./sourceAnalyzer";
 
-export interface CallFunction { arrayResult?: "sync" | "async"; asyncResult?: boolean; serverAction?:boolean; id: string; name: string; path: string; line: number }
-type Reference = { id: string } | { source: string; name: string };
+export interface CallFunction { mongoResult?: MongoFunctionEvidence; cachedMongoClient?: boolean; arrayResult?: "sync" | "async"; asyncResult?: boolean; serverAction?:boolean; id: string; name: string; path: string; line: number }
+type Reference = CallReference;
 type Value = Reference | { namespace: string };
 export interface JourneyEntry {
   id: string; kind: "route" | "jsx" | "dom" | "module" | "export";
@@ -26,6 +27,7 @@ export interface WebStep { form?:boolean; owner:string; path:string; line:number
 export type UnresolvedCallReason = "externalImport" | "dynamicReceiver" | "localBinding" | "ambiguousSite" | "missingSignature";
 
 export type DynamicReceiverKind = "runtime" | "imported" | "produced" | "property" | "literal" | "unknown";
+export type CallResultKind = "arrayNamed" | "stringNamed" | "cursorNamed" | "other";
 export type ProducedReceiverKind = "call" | "constructor" | "awaited" | "dynamicImport";
 type ReceiverOrigin = Exclude<DynamicReceiverKind, "produced"> | ProducedReceiverKind;
 type ResultCallback = { target: Reference } & (
@@ -35,7 +37,8 @@ type ResultCallback = { target: Reference } & (
 export interface CallFacts {
   webSteps?:WebStep[];
   functions: CallFunction[];
-  calls: { caller: string; target?: Reference; dynamicReceiver?: boolean; receiverKind?: ReceiverOrigin; resultCallback?: ResultCallback; render?:boolean; dispatch?:boolean; scheduled?:boolean; range?:CallRange; line: number; column: number }[];
+  mongoDriverWritten?: boolean;
+  calls: { mongo?: { receiver: MongoExpression; method: string; callback?: Reference }; caller: string; target?: Reference; dynamicReceiver?: boolean; receiverKind?: ReceiverOrigin; callResultKind?: CallResultKind; resultCallback?: ResultCallback; render?:boolean; dispatch?:boolean; scheduled?:boolean; range?:CallRange; line: number; column: number }[];
   exports: { name: string; target?: Reference }[];
   stars: string[];
   data?: DataFacts;
@@ -49,11 +52,13 @@ export interface CallGraph {
   unresolvedByCaller: Record<string, number>;
   unresolvedSites?: Record<string, UnresolvedCallReason>;
   dynamicReceiverSites?: Record<string, ReceiverOrigin>;
+  mongoCallSites?: Record<string, MongoCallSite>;
+  callResultSites?: Record<string, CallResultKind>;
   entries: JourneyEntry[];
 }
 
 interface Binding { actionState?: { call: t.CallExpression; scope: Scope }; data?: string; value?: Value; alias?: { node: t.Node; scope: Scope }; written?: boolean; ambient?: boolean }
-interface Scope { parent?: Scope; bindings: Map<string, Binding>; variable?: boolean }
+interface Scope { types?: Map<string, boolean>; parent?: Scope; bindings: Map<string, Binding>; variable?: boolean }
 const scopeOf = (parent?: Scope, variable = false): Scope => ({ parent, bindings: new Map(), variable });
 const lineOf = (node: t.Node) => node.loc?.start.line ?? 1;
 const nameOf = (node: t.Identifier | t.StringLiteral) => node.type === "Identifier" ? node.name : node.value;
@@ -70,6 +75,18 @@ function lookup(scope: Scope | undefined, name: string): Binding | undefined {
     if (binding) return binding;
     scope = scope.parent;
   }
+}
+function bindType(scope: Scope, name: string, isMongoDb: boolean) {
+  const types = scope.types ??= new Map();
+  types.set(name, isMongoDb && !types.has(name));
+}
+function mongoDbType(scope: Scope | undefined, name: string): boolean {
+  while (scope) {
+    const type = scope.types?.get(name);
+    if (type !== undefined) return type;
+    scope = scope.parent;
+  }
+  return false;
 }
 function bind(scope: Scope, name: string, binding: Binding = {}) {
   // Invalid duplicate declarations and var/function redeclarations are not
@@ -123,6 +140,8 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
   const ids = new Map<t.Node, string>();
   const returns = new Map<string, { node: t.Node | null | undefined; scope: Scope }[]>();
   const explicitReturns = new Set<string>();
+  const returnTypes = new Map<string, { type: t.TSType; scope: Scope }>();
+  const memberAssignments: { node: t.AssignmentExpression; scope: Scope }[] = [];
   const recordReturn = (owner: string, node: t.Node | null | undefined, scope: Scope) => {
     const values = returns.get(owner) ?? [];
     values.push({ node, scope });
@@ -166,6 +185,14 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     ids.set(node, id);
     return id;
   }
+  function receiverAlias(node: t.Node | null | undefined, depth = 0): string | undefined {
+    if (!node || depth >= 16) return;
+    node = unwrap(node);
+    if (node.type === "Identifier") return node.name;
+    if (node.type === "CallExpression" && node.callee.type === "MemberExpression" &&
+      ["sort", "limit", "skip", "project"].includes(propertyName(node.callee.property, node.callee.computed) ?? ""))
+      return receiverAlias(node.callee.object, depth + 1);
+  }
   function visit(node: t.Node, scope: Scope, caller: string, parent?: t.Node): void {
     security.observe(node,scope,caller,parent);
     if (isFunction(node)) {
@@ -189,6 +216,9 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       // Named function expressions have a separate self-name environment.
       const self = scopeOf(scope);
       if (node.type === "FunctionExpression" && node.id) bind(self, node.id.name, { value: { id } });
+      if (node.typeParameters?.type === "TSTypeParameterDeclaration")
+        for (const param of node.typeParameters.params) bindType(self, param.name.name, false);
+      if (node.returnType?.type === "TSTypeAnnotation") returnTypes.set(id, { type: node.returnType.typeAnnotation, scope: self });
       const parameters = scopeOf(self);
       const slots: string[][] = [];
       let rest: number | undefined;
@@ -242,6 +272,10 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     // roots. Treat all JSX names conservatively as reads.
     if (node.type === "JSXIdentifier") reads.push({name:node.name,scope});
     if (node.type === "ImportDeclaration") {
+      for (const spec of node.specifiers) {
+        const isDb = node.source.value === "mongodb" && spec.type === "ImportSpecifier" && nameOf(spec.imported) === "Db";
+        bindType(scope, spec.local.name, isDb);
+      }
       if (node.importKind === "type" || node.importKind === "typeof") return;
       for (const spec of node.specifiers) {
         if (spec.type === "ImportSpecifier" && (spec.importKind === "type" || spec.importKind === "typeof")) continue;
@@ -273,9 +307,8 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
             binding.actionState = { call: init, scope };
           }
           bind(target, name, binding);
-          if (decl.id.type === "Identifier" && init?.type === "Identifier") {
-            receiverAliases.push({ left: name, right: init.name, scope });
-          }
+          const alias = decl.id.type === "Identifier" ? receiverAlias(init) : undefined;
+          if (alias) receiverAliases.push({ left: name, right: alias, scope });
           if(binding.value&&"id" in binding.value&&init)candidate(name,init,target,binding);
           const actual = target.bindings.get(name)?.data;
           if (actual) dataTargets.push(actual);
@@ -295,7 +328,12 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       }
       return;
     }
-    if (node.type === "ClassDeclaration" && node.id) bind(scope, node.id.name);
+    if (node.type === "TSInterfaceDeclaration" || node.type === "TSTypeAliasDeclaration")
+      bindType(scope, node.id.name, false);
+    if (node.type === "ClassDeclaration" && node.id) {
+      bind(scope, node.id.name);
+      bindType(scope, node.id.name, false);
+    }
     if (node.type === "ClassDeclaration" || node.type === "ClassExpression") {
       scope = scopeOf(scope);
       if (node.id) bind(scope, node.id.name);
@@ -319,13 +357,14 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
         node.type === "StaticBlock") scope = scopeOf(scope, node.type === "StaticBlock");
     if (node.type === "CatchClause") for (const name of patternNames(node.param))
       bind(scope, name, { data: data.declaration(node.param!, caller, name, "binding") });
+    if (node.type === "AssignmentExpression" && node.left.type === "MemberExpression")
+      memberAssignments.push({ node, scope });
     if (node.type === "AssignmentExpression" && unwrap(node.left).type === "Identifier")
       data.assignment(unwrap(node.left) as t.Identifier, node.right, scope, caller, node, node.operator);
     if (node.type === "AssignmentExpression" && node.operator === "=") {
       const left = unwrap(node.left), right = unwrap(node.right);
-      if (left.type === "Identifier" && right.type === "Identifier") {
-        receiverAliases.push({ left: left.name, right: right.name, scope });
-      }
+      const alias = left.type === "Identifier" ? receiverAlias(right) : undefined;
+      if (left.type === "Identifier" && alias) receiverAliases.push({ left: left.name, right: alias, scope });
     }
     if (node.type === "ReturnStatement") {
       recordReturn(caller, node.argument, scope);
@@ -1057,6 +1096,119 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     if (constructor && "source" in constructor && constructor.source === "mongodb" && constructor.name === "MongoClient")
       return { source: constructor.source, target, kind: "package" };
   }
+  const mongoDriverWritten = writtenIntrinsics.has("import:mongodb");
+  function isMongoClient(node: t.NewExpression, scope: Scope) {
+    const target = reference(node.callee, scope);
+    return target && "source" in target && target.source === "mongodb" && target.name === "MongoClient";
+  }
+  function cacheSlot(node: t.Node, scope: Scope) {
+    if (node.type !== "MemberExpression" || node.object.type !== "Identifier") return;
+    const binding = lookup(scope, node.object.name);
+    const name = propertyName(node.property, node.computed);
+    if (binding?.alias && !binding.written && name) return { binding, name };
+  }
+  function sameSlot(a: ReturnType<typeof cacheSlot>, b: ReturnType<typeof cacheSlot>) {
+    return a && b && a.binding === b.binding && a.name === b.name;
+  }
+  function cacheAssignments(slot: NonNullable<ReturnType<typeof cacheSlot>>) {
+    const writes = receiverWrites.filter(({ node, scope, property }) =>
+      (!property || property === slot.name) && node.type === "Identifier" && lookup(scope, node.name) === slot.binding);
+    const assignments = memberAssignments.filter(({ node, scope }) => sameSlot(cacheSlot(node.left, scope), slot));
+    if (writes.length !== assignments.length || assignments.some(entry => entry.node.operator !== "=")) return;
+    return assignments.filter(({ node, scope }) =>
+      node.right.type !== "Identifier" || node.right.name !== "undefined" || !global("undefined", scope));
+  }
+  function mongoConnection(node: t.Node, scope: Scope): boolean {
+    node = unwrap(node);
+    if (!callNode(node) || !memberNode(node.callee)) return false;
+    const method = propertyName(node.callee.property, node.callee.computed);
+    if (method === "catch" && intrinsicIntact("Promise")) {
+      const handler = node.arguments[0];
+      if (!handler || !isFunction(handler) || handler.body.type !== "BlockStatement") return false;
+      const statements = handler.body.body;
+      const id = ids.get(handler);
+      return !!id && !returns.has(id) && statements[statements.length - 1]?.type === "ThrowStatement" &&
+        mongoConnection(node.callee.object, scope);
+    }
+    if (method !== "connect") return false;
+    const connection = originOf(node.callee.object, scope);
+    return !!connection && connection.node.type === "NewExpression" && !!isMongoClient(connection.node, connection.scope);
+  }
+  function cacheInitializer(binding: Binding) {
+    const init = binding.alias?.node;
+    const empty = (node: t.Node | undefined) => node?.type === "ObjectExpression" && !node.properties.length;
+    if (empty(init)) return true;
+    if (init?.type !== "LogicalExpression" || init.operator !== "??" || !empty(init.right) ||
+      init.left.type !== "MemberExpression") return false;
+    const receiver = intrinsicWriteRoot(init.left.object, binding.alias!.scope);
+    return receiver !== undefined && globalObjects.has(receiver);
+  }
+  function hasMongoClientCache(values: { node: t.Node | null | undefined; scope: Scope }[]) {
+    if (mongoDriverWritten) return false;
+    const first = values[0];
+    const slot = first.node && cacheSlot(first.node, first.scope);
+    if (!slot || !cacheInitializer(slot.binding) || relatedBindings.has(slot.binding) || !values.every(({ node, scope }) => node && sameSlot(slot, cacheSlot(node, scope))))
+      return false;
+    const writes = cacheAssignments(slot);
+    return !!writes?.length && writes.every(({ node, scope }) => {
+      if (node.right.type !== "AwaitExpression") return false;
+      const promise = cacheSlot(node.right.argument, scope);
+      if (!promise || promise.binding !== slot.binding || sameSlot(promise, slot)) return false;
+      const sources = cacheAssignments(promise);
+      return !!sources?.length && sources.every(source => mongoConnection(source.node.right, source.scope));
+    });
+  }
+  function mongoExpression(node: t.Node, scope: Scope, depth = 0): MongoExpression | undefined {
+    if (unsafe || depth >= 16) return;
+    const origin = originOf(node, scope);
+    if (!origin) return;
+    ({ node, scope } = origin);
+    if (node.type === "NewExpression" && isMongoClient(node, scope) && !mongoDriverWritten) return { kind: "client" };
+    if (node.type === "AwaitExpression") {
+      const value = mongoExpression(node.argument, scope, depth + 1);
+      return value && { kind: "await", value };
+    }
+    if (!callNode(node)) return;
+    const callee = unwrap(node.callee);
+    const target = reference(callee, scope);
+    if (target) return { kind: "call", target };
+    if (!memberNode(callee)) return;
+    const name = propertyName(callee.property, callee.computed);
+    if (!name || !mongoChainMethods.has(name)) return;
+    const value = mongoExpression(callee.object, scope, depth + 1);
+    return value && { kind: "method", name, value };
+  }
+  function mongoCall(node: t.CallExpression | t.OptionalCallExpression, scope: Scope) {
+    const callee = unwrap(node.callee);
+    if (!memberNode(callee)) return;
+    const method = propertyName(callee.property, callee.computed);
+    if (!method || (!mongoChainMethods.has(method) && !arrayCallbackMethods.has(method))) return;
+    const receiver = mongoExpression(callee.object, scope);
+    if (!receiver) return;
+    const argument = node.arguments[0];
+    const callback = intrinsicIntact("Array") && arrayCallbackMethods.has(method) && argument
+      ? reference(argument, scope) : undefined;
+    return { receiver, method, ...(callback ? { callback } : {}) };
+  }
+  function returnsDeclaredDb(owner: string, async: boolean) {
+    const annotation = returnTypes.get(owner);
+    if (!annotation) return false;
+    let { type } = annotation;
+    if (async && type.type === "TSTypeReference" && type.typeName.type === "Identifier" && type.typeName.name === "Promise")
+      type = type.typeArguments?.params[0] ?? type;
+    else if (async) return false;
+    return type.type === "TSTypeReference" && type.typeName.type === "Identifier" &&
+      mongoDbType(annotation.scope, type.typeName.name);
+  }
+  const cursorNames = new Set(["toArray", "limit", "skip", "project"]);
+  const stringNames = new Set(["trim", "trimStart", "trimEnd", "replace", "replaceAll", "split", "match", "matchAll",
+    "toLowerCase", "toUpperCase", "padStart", "padEnd", "startsWith", "endsWith", "charAt", "charCodeAt"]);
+  const arrayNames = new Set([...arrayCallbackMethods, ...arrayReturningMethods, "join", "pop", "push", "at", "includes", "indexOf", "lastIndexOf"]);
+  function callResultKind(method: string): CallResultKind {
+    if (cursorNames.has(method)) return "cursorNamed";
+    if (stringNames.has(method)) return "stringNamed";
+    return arrayNames.has(method) ? "arrayNamed" : "other";
+  }
   const calls: CallFacts["calls"] = pending.map(({ caller, node, scope }) => {
     const direct = reference(node.callee, scope);
     const dispatch = direct ? undefined : actionStateReference(node.callee, scope);
@@ -1064,23 +1216,39 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     const target = scheduled ?? dispatch ?? direct;
     const callee = unwrap(node.callee);
     const callback = target ? undefined : resultCallback(node, scope);
-    return { caller, target, ...(callback ? { resultCallback: callback } : {}), ...(!target && (callee.type === "MemberExpression" || callee.type === "OptionalMemberExpression")
-      ? { dynamicReceiver: true, receiverKind: receiverKind(callee.object, scope) } : {}), line: lineOf(node),
+    const mongo = target ? undefined : mongoCall(node, scope);
+    const origin = !target && memberNode(callee) ? receiverKind(callee.object, scope) : undefined;
+    const category = origin === "call" && memberNode(callee) ? callResultKind(propertyName(callee.property, callee.computed) ?? "") : undefined;
+    return { caller, target, ...(mongo ? { mongo } : {}), ...(callback ? { resultCallback: callback } : {}),
+      ...(origin ? { dynamicReceiver: true, receiverKind: origin } : {}),
+      ...(category ? { callResultKind: category } : {}), line: lineOf(node),
       column: (node.loc?.start.column ?? 0) + 1, range: callRange(node), ...(dispatch ? { dispatch: true } : {}),
       ...(scheduled ? { scheduled: true } : {}) };
   });
   const promiseIntact = !unsafe && intrinsicIntact("Promise");
   const arrayIntact = !unsafe && intrinsicIntact("Array");
   for (const fn of functions) {
-    const async = fn.asyncResult;
+    const async = !!fn.asyncResult;
     if (!promiseIntact) delete fn.asyncResult;
-    if (!arrayIntact || (async && !promiseIntact) || !explicitReturns.has(fn.id)) continue;
+    if ((async && !promiseIntact) || !explicitReturns.has(fn.id)) continue;
     const values = returns.get(fn.id);
-    if (values?.length && values.every(({ node, scope }) => node && isArrayValue(node, scope, 0, true)))
+    if (!values?.length) continue;
+    if (async && hasMongoClientCache(values)) fn.cachedMongoClient = true;
+    if (arrayIntact && values.every(({ node, scope }) => node && isArrayValue(node, scope, 0, true))) {
       fn.arrayResult = async ? "async" : "sync";
+      continue;
+    }
+    const declaredDb = returnsDeclaredDb(fn.id, async);
+    const proofs = values.map(({ node, scope }) => {
+      const value = node && mongoExpression(node, scope);
+      if (declaredDb && node?.type === "CallExpression" && value?.kind === "method" && value.name === "db")
+        return { kind: "declaredDb", client: value.value } as const;
+      return value ?? undefined;
+    });
+    if (proofs.every(proof => proof !== undefined) && arrayIntact) fn.mongoResult = { async, returns: proofs };
   }
   return { webSteps, functions, exports, stars, entries, api, deadCode, dependencyFacts, securityFacts,
-    securityRedactions:security.redactions, data: data.finish(unsafe, stars), calls: [...renderCalls, ...calls] };
+    securityRedactions:security.redactions, ...(mongoDriverWritten ? { mongoDriverWritten } : {}), data: data.finish(unsafe, stars), calls: [...renderCalls, ...calls] };
 }
 
 const normalize = (path: string) => path.replace(/\\/g, "/");
@@ -1132,6 +1300,8 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
   const unresolvedByCaller: Record<string, number> = Object.create(null);
   const unresolvedSites: Record<string, UnresolvedCallReason> = Object.create(null);
   const dynamicReceiverSites: Record<string, ReceiverOrigin> = Object.create(null);
+  const mongoCallSites: Record<string, MongoCallSite> = Object.create(null);
+  const callResultSites: Record<string, CallResultKind> = Object.create(null);
   const entries: JourneyEntry[] = [];
   let unresolved = 0;
   function resolved(path: string, target?: Reference): Result {
@@ -1139,6 +1309,13 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
     if (!resolvedExports.has(key)) resolvedExports.set(key, resolve(path, target, new Set(), { remaining: 2048 }));
     return resolvedExports.get(key);
   }
+  const mongoPatched = [...files].some(([path, file]) =>
+    file.callFacts?.mongoDriverWritten && !project.aliases?.[JSON.stringify([path, "mongodb"])]);
+  const driverFrom = (path: string) => !mongoPatched && !project.aliases?.[JSON.stringify([path, "mongodb"])];
+  const mongoValue = createMongoValueResolver((path, target) => {
+    const id = resolved(path, target);
+    return id ? functionsById.get(id) : undefined;
+  }, driverFrom);
   for (const [path, file] of files) for (const call of file.callFacts!.calls) {
     let to = resolved(path, call.target);
     let scheduled = call.scheduled;
@@ -1146,7 +1323,7 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
     if (!to && callback) {
       let proven: boolean | undefined;
       if (callback.kind === "package") {
-        proven = !project.aliases?.[JSON.stringify([path, callback.source])];
+        proven = callback.source === "mongodb" && driverFrom(path);
       } else {
         const receiver = resolved(path, callback.receiver);
         const producer = receiver ? functionsById.get(receiver) : undefined;
@@ -1158,15 +1335,27 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
         scheduled = !!to;
       }
     }
+    const site = callSiteKey(call.caller, call.line, call.column, call.range);
+    if (!to && call.mongo) {
+      const { receiver, method, callback } = call.mongo;
+      const value = mongoValue(path, receiver);
+      if (value === "array" && callback) {
+        to = resolved(path, callback);
+        scheduled = !!to;
+      } else if (value && mongoMethods.get(value)?.has(method)) {
+        mongoCallSites[site] = { target: "mongodb." + value + "." + method, path: file.path, line: call.line, column: call.column };
+        continue;
+      }
+    }
     if (!to) {
       unresolved++;
       unresolvedByCaller[call.caller] = (unresolvedByCaller[call.caller] ?? 0) + 1;
       const source = call.target && "source" in call.target ? call.target.source : undefined;
       const external = source && !source.startsWith(".") && !source.startsWith("/") &&
         !source.startsWith("@/") && !source.startsWith("#") && !imports.get(path)?.get(source);
-      const site = callSiteKey(call.caller, call.line, call.column, call.range);
       unresolvedSites[site] = external ? "externalImport" : call.dynamicReceiver ? "dynamicReceiver" : "localBinding";
       if (call.receiverKind) dynamicReceiverSites[site] = call.receiverKind;
+      if (call.callResultKind) callResultSites[site] = call.callResultKind;
       continue;
     }
     const key = JSON.stringify([call.caller, to]);
@@ -1195,5 +1384,5 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
     id: JSON.stringify([fn.id, "module"]), kind: "module", label: "Module invocation", path: fn.path,
     line: 1, column: 1, targets: [{ id: fn.id, label: "module body" }], unresolved: 0,
   });
-  return { functions, edges: [...edges.values()], unresolved, unresolvedByCaller, unresolvedSites, dynamicReceiverSites, entries };
+  return { functions, edges: [...edges.values()], unresolved, unresolvedByCaller, unresolvedSites, dynamicReceiverSites, mongoCallSites, callResultSites, entries };
 }

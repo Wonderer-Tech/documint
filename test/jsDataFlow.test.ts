@@ -204,3 +204,22 @@ test("produced receivers are partitioned by source expression through immutable 
   assert.equal(data.dynamicReceiverBreakdown?.produced, 4);
   assert.deepEqual(data.producedReceiverBreakdown, { call: 1, constructor: 1, awaited: 1, dynamicImport: 1 });
 });
+
+test("MongoDB driver calls carry source evidence without becoming local data transfers", () => {
+  const { data, edges } = graph({ "app.ts": `
+    import { MongoClient } from "mongodb";
+    export async function run(unknown: any) {
+      const cursor = new MongoClient("mongodb://localhost").db().collection("docs").find();
+      const docs = await cursor.sort({ id: 1 }).toArray();
+      docs.map((value) => value);
+      unknown().toArray();
+      unknown().trim();
+    }
+  ` });
+  assert.deepEqual(data.callResultBreakdown, { arrayNamed: 0, stringNamed: 1, cursorNamed: 1, other: 0 });
+  assert.equal(data.producedReceiverBreakdown?.call, 2);
+  assert.equal(data.mongoCalls?.reduce((count, row) => count + row.count, 0), 5);
+  assert.equal(data.mongoCalls?.find(row => row.target === "mongodb.FindCursor.toArray")?.example.line, 5);
+  assert.equal(data.unresolvedCallBreakdown?.missingSignature, 0);
+  assert.ok(!edges.some(edge => edge.label === "argument 1"));
+});

@@ -344,3 +344,71 @@ test("a locally remapped MongoDB module provides no package contract for callbac
   const graph = new SourceAnalyzer().analyzeProject(files).callGraph!;
   assert.equal(graph.edges.some(edge => edge.sites.some(site => site.scheduled)), false);
 });
+
+test("MongoDB cursor proof crosses an exact cached client, Db factory and collection export", () => {
+  const graph = analyze({
+    "db.ts": `
+      import { MongoClient, type Db as DriverDb } from "mongodb";
+      const cache = {};
+      async function client() {
+        if (cache.client) return cache.client;
+        const original = new MongoClient("mongodb://localhost");
+        cache.pending = original.connect().catch(error => { cache.pending = undefined; throw error; });
+        cache.client = await cache.pending;
+        return cache.client;
+      }
+      async function database(): Promise<DriverDb> {
+        const connection = await client();
+        return connection.db("example");
+      }
+      export async function rows() {
+        return (await database()).collection("items");
+      }
+      export async function invalidWithoutAwait(): Promise<DriverDb> { return client().db(); }
+    `,
+    "query.ts": `
+      import { rows, invalidWithoutAwait } from "./db";
+      function transform() {}
+      export async function query() {
+        (await invalidWithoutAwait()).collection("fake").find().toArray();
+        const collection = await rows();
+        const cursor = collection.find({}).sort({ id: 1 }).skip(2);
+        const records = await cursor.limit(10).toArray();
+        return records.filter(Boolean).map(transform);
+      }
+    `,
+  });
+  const evidence = Object.values(graph.mongoCallSites ?? {}).filter(site => site.path === "query.ts");
+  assert.deepEqual(evidence.map(site => site.target), [
+    "mongodb.FindCursor.skip", "mongodb.FindCursor.sort", "mongodb.Collection.find",
+    "mongodb.FindCursor.toArray", "mongodb.FindCursor.limit",
+  ]);
+  const transform = graph.functions.find(fn => fn.name === "transform")!;
+  assert.ok(graph.edges.some(edge => edge.to === transform.id && edge.sites.some(site => site.scheduled)));
+});
+
+test("MongoDB provenance stops at fake cache returns, replaced cursor methods and shadowed contracts", () => {
+  const graph = analyze({
+    "db.ts": `
+      import { MongoClient, type Db } from "mongodb";
+      function fakeClient() { new MongoClient("mongodb://localhost"); return fake; }
+      async function falseDb(): Promise<Db> { return (await fakeClient()).db(); }
+      function fakeDb<Db>(): Db { return fake.db(); }
+      export async function run() {
+        (await falseDb()).collection("items").find().toArray();
+        fakeDb().collection("items").find().toArray();
+        const collection = new MongoClient("mongodb://localhost").db().collection("items");
+        const cursor = collection.find();
+        const same = cursor.sort({ id: 1 }).limit(10);
+        same.toArray = fake;
+        cursor.toArray();
+        const clean = collection.find();
+        const result = await clean.toArray();
+        result.map(() => {});
+      }
+    `,
+  });
+  const toArray = Object.values(graph.mongoCallSites ?? {}).filter(site => site.target === "mongodb.FindCursor.toArray");
+  assert.equal(toArray.length, 1);
+  assert.ok(graph.edges.some(edge => edge.sites.some(site => site.scheduled)));
+});
