@@ -459,3 +459,67 @@ test("known intrinsic writes invalidate string proofs across workspace files", (
     "String.prototype.replace", "String.prototype.trim",
   ]);
 });
+
+test("a fresh local array accumulator supplies callbacks and built-ins across a return", () => {
+  const graph = analyze({
+    "collect.ts": `
+      export function collect(input: string) {
+        const values = [];
+        values.push(input);
+        return values;
+      }
+      export function escaped(input: string) {
+        const values = [];
+        expose(values);
+        values.push(input);
+        return values;
+      }
+    `,
+    "app.ts": `
+      import { collect, escaped } from "./collect";
+      function known(value: string) { return value; }
+      function unknown(value: string) { return value; }
+      collect("x").filter(Boolean).map(known).join(",");
+      escaped("x").map(unknown);
+    `,
+  });
+  const target = graph.functions.find(fn => fn.name === "known")!;
+  const scheduled = graph.edges.filter(edge => edge.sites.some(site => site.scheduled));
+  assert.deepEqual(scheduled.map(edge => edge.to), [target.id]);
+  const builtins = Object.values(graph.arrayCallSites ?? {}).filter(site => site.path === "app.ts");
+  assert.deepEqual(builtins.map(site => site.target), ["Array.prototype.join", "Array.prototype.filter"]);
+});
+
+test("native Promise.all slots carry exact callback evidence and ignore shadowed or spread tuples", () => {
+  const graph = analyze({ "app.ts": `
+    async function list() { return Array.of("x"); }
+    async function object() { return { map() {} }; }
+    function known(value: string) { return value; }
+    function unknown(value: string) { return value; }
+    async function run() {
+      const [ , values ] = await Promise.all([null, list().catch(() => [])]);
+      values.map(known);
+      const [foreign] = await Promise.all([object().catch(() => [])]);
+      foreign.map(unknown);
+      const [spread] = await Promise.all([...inputs, list()]);
+      spread.map(unknown);
+    }
+    async function shadow(Promise: any) {
+      const [values] = await Promise.all([list()]);
+      values.map(unknown);
+    }
+  ` });
+  const target = graph.functions.find(fn => fn.name === "known")!;
+  const scheduled = graph.edges.filter(edge => edge.sites.some(site => site.scheduled) && edge.to === target.id);
+  assert.equal(scheduled.length, 1);
+  assert.ok(!graph.edges.some(edge => edge.to === graph.functions.find(fn => fn.name === "unknown")?.id));
+});
+
+test("cross-file Array and String prototype writes invalidate the corresponding array proof", () => {
+  const graph = analyze({
+    "patch.ts": 'String.prototype.split = custom; Array.prototype.map = another;',
+    "a.ts": 'function target() {} function run() { [1].map(target); "one".split(",").join(","); }',
+  });
+  assert.ok(!graph.edges.some(edge => edge.sites.some(site => site.scheduled)));
+  assert.equal(Object.values(graph.arrayCallSites ?? {}).length, 0);
+});

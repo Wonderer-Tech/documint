@@ -18,7 +18,7 @@ interface DataImport { source: string; name: string; local: string; site: DataSi
 export interface DataFacts { path: string; imports: DataImport[]; exports: { name: string; target?: DataExport }[]; stars: string[]; nodes: DataNode[]; edges: DataEdge[]; calls: DataCall[]; signatures: DataSignature[] }
 export interface RecognizedCallSite extends DataSite { target: string }
 export type RecognizedCallSummary = { target: string; count: number; example: DataSite };
-export interface DataGraph { nodes: DataNode[]; edges: DataEdge[]; functions: CallFunction[]; unresolvedCalls: number; unresolvedCallBreakdown?: Record<UnresolvedCallReason, number>; dynamicReceiverBreakdown?: Record<DynamicReceiverKind, number>; producedReceiverBreakdown?: Record<ProducedReceiverKind, number>; callResultBreakdown?: Record<CallResultKind, number>; mongoCalls?: RecognizedCallSummary[]; stringCalls?: RecognizedCallSummary[]; unresolvedStringMethods?: Record<string, number> }
+export interface DataGraph { nodes: DataNode[]; edges: DataEdge[]; functions: CallFunction[]; unresolvedCalls: number; unresolvedCallBreakdown?: Record<UnresolvedCallReason, number>; dynamicReceiverBreakdown?: Record<DynamicReceiverKind, number>; producedReceiverBreakdown?: Record<ProducedReceiverKind, number>; callResultBreakdown?: Record<CallResultKind, number>; mongoCalls?: RecognizedCallSummary[]; stringCalls?: RecognizedCallSummary[]; unresolvedStringMethods?: Record<string, number>; arrayCalls?: RecognizedCallSummary[]; unresolvedArrayMethods?: Record<string, number> }
 
 export function callSiteKey(caller: string, line: number, column: number, range?: CallRange): string {
   return JSON.stringify(range ? [caller, "range", ...range] : [caller, line, column]);
@@ -243,6 +243,8 @@ export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: st
   };
   const mongoCalls = new Map<string, RecognizedCallSummary>();
   const stringCalls = new Map<string, RecognizedCallSummary>();
+  const arrayCalls = new Map<string, RecognizedCallSummary>();
+  const unresolvedArrayMethods: Record<string, number> = Object.create(null);
   const unresolvedStringMethods: Record<string, number> = Object.create(null);
   function retainCall(summary: Map<string, RecognizedCallSummary>, { target, path, line, column }: RecognizedCallSite) {
     const existing = summary.get(target);
@@ -269,6 +271,11 @@ export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: st
       retainCall(stringCalls, text);
       continue;
     }
+    const array = occurrences.get(key) === 1 ? graph.arrayCallSites?.[key] : undefined;
+    if (array) {
+      retainCall(arrayCalls, array);
+      continue;
+    }
     const signature = target && signatures.get(target.target);
     if (!signature) {
       unresolvedCalls++;
@@ -283,6 +290,8 @@ export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: st
             callResultBreakdown[graph.callResultSites?.[key] ?? "other"]++;
             const name = graph.unresolvedStringSites?.[key];
             if (name) unresolvedStringMethods[name] = (unresolvedStringMethods[name] ?? 0) + 1;
+            const arrayMethod = graph.unresolvedArraySites?.[key];
+            if (arrayMethod) unresolvedArrayMethods[arrayMethod] = (unresolvedArrayMethods[arrayMethod] ?? 0) + 1;
           }
           dynamicReceiverBreakdown.produced++;
         } else dynamicReceiverBreakdown[origin]++;
@@ -303,5 +312,6 @@ export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: st
   }
   return { nodes, edges, functions: graph.functions, unresolvedCalls, unresolvedCallBreakdown, dynamicReceiverBreakdown, producedReceiverBreakdown, callResultBreakdown,
     mongoCalls: [...mongoCalls.values()].sort((a, b) => a.target.localeCompare(b.target)),
-    stringCalls: [...stringCalls.values()].sort((a, b) => a.target.localeCompare(b.target)), unresolvedStringMethods };
+    stringCalls: [...stringCalls.values()].sort((a, b) => a.target.localeCompare(b.target)), unresolvedStringMethods,
+    arrayCalls: [...arrayCalls.values()].sort((a, b) => a.target.localeCompare(b.target)), unresolvedArrayMethods };
 }

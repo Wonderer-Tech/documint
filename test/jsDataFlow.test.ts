@@ -240,3 +240,19 @@ test("resolved string methods retain evidence and reconcile unresolved method na
   ]);
   assert.ok(!edges.some(edge => edge.label === "argument 1"));
 });
+
+test("array method evidence reconciles unresolved names and does not invent local transfers", () => {
+  const { data, edges } = graph({ "app.ts": `
+    function run(unknown: () => any) {
+      Object.entries({ a: 1 }).sort().filter(Boolean).join(",");
+      unknown().map(Boolean);
+      unknown().slice(1);
+    }
+  ` });
+  assert.deepEqual({ ...data.unresolvedArrayMethods }, { map: 1, slice: 1 });
+  assert.equal(data.callResultBreakdown?.arrayNamed, 2);
+  assert.deepEqual(data.arrayCalls?.map(row => [row.target, row.count, row.example.line]), [
+    ["Array.prototype.filter", 1, 3], ["Array.prototype.join", 1, 3], ["Array.prototype.sort", 1, 3],
+  ]);
+  assert.ok(!edges.some(edge => edge.label === "argument 1"));
+});

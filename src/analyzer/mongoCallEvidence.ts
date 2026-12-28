@@ -24,14 +24,17 @@ export const mongoMethods = new Map<string, ReadonlyMap<string, MongoValue>>([
 type DriverValue = "MongoClient" | "Db" | "Collection" | "FindCursor" | "AggregationCursor";
 type Value = DriverValue | "array" | "unknown";
 export type MongoValue = Value | `promise:${Value}`;
-export const mongoArrayMethods = new Set(["map", "filter", "flatMap", "slice", "concat", "toSorted", "toReversed"]);
+export const arrayReturningMethods = new Set(["map", "filter", "flatMap", "slice", "concat", "toSorted", "toReversed"]);
 
 export const mongoChainMethods = new Set([
-  ...[...mongoMethods.values()].flatMap(methods => [...methods.keys()]), ...mongoArrayMethods,
+  ...[...mongoMethods.values()].flatMap(methods => [...methods.keys()]), ...arrayReturningMethods,
 ]);
 
 export type MongoExpression =
   | { kind: "client" }
+  | { kind: "array" }
+  | { kind: "both"; left: MongoExpression; right: MongoExpression }
+  | { kind: "tupleItem" | "arrayCatch"; value: MongoExpression }
   | { kind: "call"; target: CallReference }
   | { kind: "await"; value: MongoExpression }
   | { kind: "method"; name: string; value: MongoExpression }
@@ -46,11 +49,14 @@ interface FunctionEvidence {
   mongoResult?: MongoFunctionEvidence;
   cachedMongoClient?: boolean;
   arrayResult?: "sync" | "async";
+  arrayResultUsesSplit?: boolean;
 }
 
 export function createMongoValueResolver(
   resolve: (path: string, target: CallReference) => FunctionEvidence | undefined,
   isDriver: (path: string) => boolean,
+  nativePromiseArrays: () => boolean,
+  nativeArrayResult: (usesSplit: boolean | undefined) => boolean,
 ) {
   const memo = new Map<FunctionEvidence, MongoValue>();
   function prove(
@@ -60,6 +66,20 @@ export function createMongoValueResolver(
     switch (expression.kind) {
       case "client":
         return isDriver(path) ? "MongoClient" : undefined;
+      case "array":
+        return "array";
+      case "both": {
+        const left = prove(path, expression.left, seen, budget);
+        return left && left === prove(path, expression.right, seen, budget) ? left : undefined;
+      }
+      case "tupleItem": {
+        if (!nativePromiseArrays()) return;
+        const value = prove(path, expression.value, seen, budget);
+        return value?.startsWith("promise:") ? value.slice("promise:".length) as Value : value;
+      }
+      case "arrayCatch":
+        return nativePromiseArrays() && prove(path, expression.value, seen, budget) === "promise:array"
+          ? "promise:array" : undefined;
       case "await": {
         const result = prove(path, expression.value, seen, budget);
         return result?.startsWith("promise:") ? result.slice("promise:".length) as Value : result;
@@ -79,13 +99,14 @@ export function createMongoValueResolver(
       }
       case "method": {
         const value = prove(path, expression.value, seen, budget);
-        if (value === "array" && mongoArrayMethods.has(expression.name)) return "array";
+        if (value === "array" && arrayReturningMethods.has(expression.name)) return "array";
         return value ? mongoMethods.get(value)?.get(expression.name) : undefined;
       }
       case "call": {
         const fn = resolve(path, expression.target);
         if (!fn) return;
-        if (fn.arrayResult) return fn.arrayResult === "async" ? "promise:array" : "array";
+        if (fn.arrayResult && nativeArrayResult(fn.arrayResultUsesSplit))
+          return fn.arrayResult === "async" ? "promise:array" : "array";
         const cached = memo.get(fn);
         if (cached) return cached;
         if (!fn.mongoResult || seen.has(fn) || seen.size >= 32) return;

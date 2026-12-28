@@ -3,14 +3,14 @@ import { collectDependencyFacts, dependencySite, literalModule, type DependencyF
 import { babelSite, babelUnreachable, deadFacts, moduleUses, type DeadFacts, type DeadSite } from "./deadCode";
 import { type HttpMethod, HTTP_METHODS, safeApiPattern, safeApiName, type ApiRouteRegistration, type ResolvedApiRoute, type ApiRouteFacts, type ApiRouter, type ApiRouterRef, type ApiHandlerEvidence, type ApiRequestLocation, type ApiResponseEvidence } from "./apiEvidence";
 import { callRange, callSiteKey, DataCollector, type CallRange, type DataFacts, type RecognizedCallSite } from "./jsDataFlow";
-import { createMongoValueResolver, mongoChainMethods, mongoMethods, type CallReference, type MongoExpression, type MongoFunctionEvidence } from "./mongoCallEvidence";
+import { arrayReturningMethods, createMongoValueResolver, mongoChainMethods, mongoMethods, type CallReference, type MongoExpression, type MongoFunctionEvidence } from "./mongoCallEvidence";
 import { createStringValueResolver, isStringReturningMethod, replacesString, stringIntrinsics, stringLikeMethods, type StringIntrinsic, type StringProof, type StringUse } from "./stringCallEvidence";
 import { relativeModulePath } from "./jsModuleResolution";
 import { VISITOR_KEYS, isReferenced } from "@babel/types";
 import type * as t from "@babel/types";
 import type { ProjectAnalysis } from "./sourceAnalyzer";
 
-export interface CallFunction { stringResult?: { async: boolean; returns: StringProof[] }; mongoResult?: MongoFunctionEvidence; cachedMongoClient?: boolean; arrayResult?: "sync" | "async"; asyncResult?: boolean; serverAction?:boolean; id: string; name: string; path: string; line: number }
+export interface CallFunction { stringResult?: { async: boolean; returns: StringProof[] }; mongoResult?: MongoFunctionEvidence; cachedMongoClient?: boolean; arrayResult?: "sync" | "async"; arrayResultUsesSplit?: boolean; asyncResult?: boolean; serverAction?:boolean; id: string; name: string; path: string; line: number }
 type Reference = CallReference;
 type Value = Reference | { namespace: string };
 export interface JourneyEntry {
@@ -31,6 +31,8 @@ export type DynamicReceiverKind = "runtime" | "imported" | "produced" | "propert
 export type CallResultKind = "arrayNamed" | "stringNamed" | "cursorNamed" | "other";
 export type ProducedReceiverKind = "call" | "constructor" | "awaited" | "dynamicImport";
 type ReceiverOrigin = Exclude<DynamicReceiverKind, "produced"> | ProducedReceiverKind;
+type SplitProof = { receiver: StringProof; regex?: true };
+type ArrayUse = { method: string; callback?: Reference } & ({ kind: "local" | "callback" } | { kind: "split"; proof: SplitProof });
 type ResultCallback = { target: Reference } & (
   { receiver: Reference; kind: "promise" | "array" | "awaitedArray" } | { source: string; kind: "package" }
 );
@@ -40,7 +42,7 @@ export interface CallFacts {
   functions: CallFunction[];
   mongoDriverWritten?: boolean;
   changedStringIntrinsics?: StringIntrinsic[];
-  calls: { stringUse?: StringUse; stringMethod?: string; mongo?: { receiver: MongoExpression; method: string; callback?: Reference }; caller: string; target?: Reference; dynamicReceiver?: boolean; receiverKind?: ReceiverOrigin; callResultKind?: CallResultKind; resultCallback?: ResultCallback; render?:boolean; dispatch?:boolean; scheduled?:boolean; range?:CallRange; line: number; column: number }[];
+  calls: { arrayUse?: ArrayUse; arrayMethod?: string; stringUse?: StringUse; stringMethod?: string; mongo?: { receiver: MongoExpression; method: string; callback?: Reference }; caller: string; target?: Reference; dynamicReceiver?: boolean; receiverKind?: ReceiverOrigin; callResultKind?: CallResultKind; resultCallback?: ResultCallback; render?:boolean; dispatch?:boolean; scheduled?:boolean; range?:CallRange; line: number; column: number }[];
   exports: { name: string; target?: Reference }[];
   stars: string[];
   data?: DataFacts;
@@ -56,12 +58,14 @@ export interface CallGraph {
   dynamicReceiverSites?: Record<string, ReceiverOrigin>;
   mongoCallSites?: Record<string, RecognizedCallSite>;
   stringCallSites?: Record<string, RecognizedCallSite>;
+  arrayCallSites?: Record<string, RecognizedCallSite>;
+  unresolvedArraySites?: Record<string, string>;
   unresolvedStringSites?: Record<string, string>;
   callResultSites?: Record<string, CallResultKind>;
   entries: JourneyEntry[];
 }
 
-interface Binding { actionState?: { call: t.CallExpression; scope: Scope }; data?: string; value?: Value; alias?: { node: t.Node; scope: Scope }; written?: boolean; ambient?: boolean }
+interface Binding { tuple?: { init: t.Node; index: number; scope: Scope }; arrayOwner?: string; actionState?: { call: t.CallExpression; scope: Scope }; data?: string; value?: Value; alias?: { node: t.Node; scope: Scope }; written?: boolean; ambient?: boolean }
 interface Scope { types?: Map<string, boolean>; parent?: Scope; bindings: Map<string, Binding>; variable?: boolean }
 const scopeOf = (parent?: Scope, variable = false): Scope => ({ parent, bindings: new Map(), variable });
 const lineOf = (node: t.Node) => node.loc?.start.line ?? 1;
@@ -72,6 +76,10 @@ const nameOf = (node: t.Identifier | t.StringLiteral) => node.type === "Identifi
 const runtimeReceivers = new Set(["Array", "Object", "Math", "JSON", "Number", "String", "Date", "Promise",
   "Symbol", "Reflect", "RegExp", "Intl", "console", "window", "document", "globalThis", "navigator", "location",
   "performance", "Buffer", "process", "Response", "Request", "AbortSignal", "FormData", "URL", "URLSearchParams"]);
+
+const arrayCallbackMethods = new Set(["map", "flatMap", "filter", "find", "findIndex",
+  "findLast", "findLastIndex", "some", "every", "forEach", "reduce", "reduceRight", "sort", "toSorted"]);
+const arrayNames = new Set([...arrayCallbackMethods, ...arrayReturningMethods, "join", "pop", "push", "at", "includes", "indexOf", "lastIndexOf"]);
 
 function lookup(scope: Scope | undefined, name: string): Binding | undefined {
   while (scope) {
@@ -168,7 +176,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
   const writes: { name: string; scope: Scope }[] = [];
   const stars: string[] = [];
   const candidates: { name:string; node:t.Node; scope:Scope; binding:Binding }[] = [];
-  const reads: { name:string; scope:Scope }[] = [];
+  const reads: { name:string; scope:Scope; owner:string; arrayLocal?:boolean }[] = [];
   const candidate = (name:string,node:t.Node,scope:Scope,binding:Binding) => {
     if (scope !== root || program.sourceType === "module") candidates.push({name,node,scope,binding});
   };
@@ -287,11 +295,16 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       if ("decorators" in node) for (const decorator of node.decorators ?? []) visit(decorator, scope, caller, node);
       return;
     }
-    if (node.type === "Identifier" && parent && isReferenced(node,parent))
-      reads.push({name:node.name,scope});
+    if (node.type === "Identifier" && parent && isReferenced(node,parent)) {
+      const member = (parent.type === "MemberExpression" || parent.type === "OptionalMemberExpression") && parent.object === node;
+      const method = member ? propertyName(parent.property, parent.computed) : undefined;
+      const arrayLocal = parent.type === "ReturnStatement" ||
+        method !== undefined && (arrayNames.has(method) || ["length", "shift", "unshift"].includes(method));
+      reads.push({name:node.name,scope,owner:caller,arrayLocal});
+    }
     // JSX components are identifier references, including namespace/member
     // roots. Treat all JSX names conservatively as reads.
-    if (node.type === "JSXIdentifier") reads.push({name:node.name,scope});
+    if (node.type === "JSXIdentifier") reads.push({name:node.name,scope,owner:caller});
     if (node.type === "ImportDeclaration") {
       for (const spec of node.specifiers) {
         const isDb = node.source.value === "mongodb" && spec.type === "ImportSpecifier" && nameOf(spec.imported) === "Db";
@@ -323,6 +336,11 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
           if (node.kind === "const" && decl.id.type === "Identifier" && init) {
             if (isFunction(init)) binding.value = { id: functionId(init, decl) };
             else binding.alias = { node: init, scope };
+            if (init.type === "ArrayExpression") binding.arrayOwner = caller;
+          }
+          if (node.kind === "const" && decl.id.type === "ArrayPattern" && init?.type === "AwaitExpression") {
+            const index = decl.id.elements.findIndex(element => element?.type === "Identifier" && element.name === name);
+            if (index >= 0) binding.tuple = { init, index, scope };
           }
           if (node.kind === "const" && dispatch?.name === name && init?.type === "CallExpression") {
             binding.actionState = { call: init, scope };
@@ -819,7 +837,14 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       else addEntry("jsx","Server action "+fn.name,inlineActions.get(fn.id)!,[{target:{id:fn.id},label:"server action"}]);
     }
   }
-  const referenced = new Set(reads.map(r=>lookup(r.scope,r.name)));
+  const referenced = new Set<Binding>();
+  const escapingArrays = new Set<Binding>();
+  for (const read of reads) {
+    const binding = lookup(read.scope, read.name);
+    if (!binding) continue;
+    referenced.add(binding);
+    if (binding.arrayOwner && (read.owner !== binding.arrayOwner || !read.arrayLocal)) escapingArrays.add(binding);
+  }
   const exportedIds = new Set(exports.flatMap(e=>e.target&&"id" in e.target?[e.target.id]:[]));
   const unused:DeadSite[] = [];
   if(!unsafe) for(const c of candidates) {
@@ -883,9 +908,6 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     }
     return target?[{caller,target,line:lineOf(node),column:(node.loc?.start.column??0)+1,render:true}]:[];
   });
-  const arrayCallbackMethods = new Set(["map", "flatMap", "filter", "find", "findIndex",
-    "findLast", "findLastIndex", "some", "every", "forEach", "reduce", "reduceRight", "sort", "toSorted"]);
-  const arrayReturningMethods = new Set(["map", "flatMap", "filter", "slice", "concat", "toSorted", "toReversed"]);
   const reactCallbacks = new Set(["startTransition", "useEffect", "useLayoutEffect", "useInsertionEffect", "useMemo"]);
   for (const { node, scope } of pending) {
     const callee = unwrap(node.callee);
@@ -984,13 +1006,14 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       name === "Object" && (method === "entries" || method === "keys" || method === "values");
   }
   // Follow only immutable aliases whose receiver properties have no known writes.
-  function originOf(node: t.Node, scope: Scope, depth = 0): { node: t.Node; scope: Scope } | undefined {
+  function originOf(node: t.Node, scope: Scope, depth = 0, rejectEscapedArray = false): { node: t.Node; scope: Scope } | undefined {
     if (depth >= 16) return;
     node = unwrap(node);
     if (node.type === "Identifier") {
       const binding = lookup(scope, node.name);
-      if (binding?.written || (binding && modifiedReceivers.has(binding))) return;
-      if (binding?.alias) return originOf(binding.alias.node, binding.alias.scope, depth + 1);
+      if (binding?.written || (binding && (modifiedReceivers.has(binding) ||
+        rejectEscapedArray && escapingArrays.has(binding)))) return;
+      if (binding?.alias) return originOf(binding.alias.node, binding.alias.scope, depth + 1, rejectEscapedArray);
     }
     return { node, scope };
   }
@@ -1084,29 +1107,36 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     const receiver = stringProof(object, scope, depth + 1);
     return receiver && { kind: "method", receiver, ...(pattern === "regex" ? { regex: true } : {}) };
   }
-  function isArrayValue(node: t.Node, scope: Scope, depth = 0, fresh = false): boolean {
+  function isArrayValue(node: t.Node, scope: Scope, depth = 0, fresh = false, allowSplit = true, owner?: string, rejectEscapedArray = false): boolean {
     if (depth >= 16 || unsafe) return false;
-    const origin = fresh ? { node: unwrap(node), scope } : originOf(node, scope);
+    node = unwrap(node);
+    if (fresh && owner && node.type === "Identifier") {
+      const binding = lookup(scope, node.name);
+      return !!binding && binding.arrayOwner === owner && !binding.written &&
+        !modifiedReceivers.has(binding) && !escapingArrays.has(binding);
+    }
+    const origin = fresh ? { node: unwrap(node), scope } : originOf(node, scope, 0, rejectEscapedArray);
     if (!origin) return false;
     node = origin.node;
     scope = origin.scope;
     if (node.type === "ArrayExpression") return true;
     if (node.type === "ConditionalExpression")
-      return isArrayValue(node.consequent, scope, depth + 1, fresh) && isArrayValue(node.alternate, scope, depth + 1, fresh);
+      return isArrayValue(node.consequent, scope, depth + 1, fresh, allowSplit, owner, rejectEscapedArray) &&
+        isArrayValue(node.alternate, scope, depth + 1, fresh, allowSplit, owner, rejectEscapedArray);
     if (!callNode(node) || (fresh && node.type === "OptionalCallExpression")) return false;
     const callee = unwrap(node.callee);
     if (isArrayFactory(callee, scope)) return true;
     if (!memberNode(callee)) return false;
     const method = propertyName(callee.property, callee.computed) ?? "";
-    if (method === "split" && intrinsicIntact("String") && isStringValue(callee.object, scope)) {
+    if (allowSplit && method === "split" && intrinsicIntact("String") && isStringValue(callee.object, scope)) {
       const separator = node.arguments[0];
       return !separator || separator.type === "StringLiteral" ||
         (separator.type === "RegExpLiteral" && intrinsicIntact("RegExp"));
     }
     // sort returns its receiver. Only propagate through a fresh chain;
     // a named alias of an existing array can still replace its methods.
-    return method === "sort" ? isArrayValue(callee.object, scope, depth + 1, true) :
-      arrayReturningMethods.has(method) && isArrayValue(callee.object, scope, depth + 1);
+    return method === "sort" ? isArrayValue(callee.object, scope, depth + 1, true, allowSplit, owner, rejectEscapedArray) :
+      arrayReturningMethods.has(method) && isArrayValue(callee.object, scope, depth + 1, false, allowSplit, owner, rejectEscapedArray);
   }
   function hasNativePromise(node: t.Node, scope: Scope): boolean {
     if (!intrinsicIntact("Promise")) return false;
@@ -1154,8 +1184,6 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       else if (promiseMethods.has(method) && hasNativePromise(receiver, scope))
         callback = node.arguments[0];
       else if (method === "observe") return observerCallback(receiver, scope);
-      else if (intrinsicIntact("Array") && arrayCallbackMethods.has(method) && isArrayValue(callee.object, scope))
-        callback = node.arguments[0];
     }
     return callback ? reference(callback, scope) : undefined;
   }
@@ -1248,11 +1276,40 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       return !!sources?.length && sources.every(source => mongoConnection(source.node.right, source.scope));
     });
   }
+  function tupleItem({ init, index, scope }: NonNullable<Binding["tuple"]>, depth: number) {
+    if (init.type !== "AwaitExpression" || !intrinsicIntact("Array")) return;
+    const call = unwrap(init.argument);
+    if (call.type !== "CallExpression" || call.callee.type !== "MemberExpression" ||
+      !native(unwrap(call.callee.object), scope, "Promise") ||
+      propertyName(call.callee.property, call.callee.computed) !== "all") return;
+    const list = call.arguments[0];
+    if (list?.type !== "ArrayExpression" || list.elements.some(node => node?.type === "SpreadElement")) return;
+    const element = list.elements[index];
+    return element ? mongoExpression(element, scope, depth + 1) : undefined;
+  }
+  function catchesWithArray(node: t.Node | undefined) {
+    if (!node || (node.type !== "ArrowFunctionExpression" && node.type !== "FunctionExpression") || node.generator) return false;
+    if (node.body.type !== "BlockStatement") return unwrap(node.body).type === "ArrayExpression";
+    const first = node.body.body[0];
+    return node.body.body.length === 1 && first.type === "ReturnStatement" && !!first.argument &&
+      unwrap(first.argument).type === "ArrayExpression";
+  }
   function mongoExpression(node: t.Node, scope: Scope, depth = 0): MongoExpression | undefined {
     if (unsafe || depth >= 16) return;
-    const origin = originOf(node, scope);
+    const origin = originOf(node, scope, 0, true);
     if (!origin) return;
     ({ node, scope } = origin);
+    if (node.type === "ArrayExpression") return { kind: "array" };
+    if (node.type === "ConditionalExpression") {
+      const left = mongoExpression(node.consequent, scope, depth + 1);
+      const right = mongoExpression(node.alternate, scope, depth + 1);
+      return left && right && { kind: "both", left, right };
+    }
+    if (node.type === "Identifier") {
+      const tuple = lookup(scope, node.name)?.tuple;
+      const value = tuple && tupleItem(tuple, depth);
+      return value && { kind: "tupleItem", value };
+    }
     if (node.type === "NewExpression" && isMongoClient(node, scope) && !mongoDriverWritten) return { kind: "client" };
     if (node.type === "AwaitExpression") {
       const value = mongoExpression(node.argument, scope, depth + 1);
@@ -1264,7 +1321,13 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     if (target) return { kind: "call", target };
     if (!memberNode(callee)) return;
     const name = propertyName(callee.property, callee.computed);
-    if (!name || !mongoChainMethods.has(name)) return;
+    if (!name) return;
+    if (name === "catch" && node.type === "CallExpression" && callee.type === "MemberExpression" &&
+      intrinsicIntact("Promise") && catchesWithArray(node.arguments[0])) {
+      const value = mongoExpression(callee.object, scope, depth + 1);
+      return value && { kind: "arrayCatch", value };
+    }
+    if (!mongoChainMethods.has(name)) return;
     const value = mongoExpression(callee.object, scope, depth + 1);
     return value && { kind: "method", name, value };
   }
@@ -1272,7 +1335,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     const callee = unwrap(node.callee);
     if (!memberNode(callee)) return;
     const method = propertyName(callee.property, callee.computed);
-    if (!method || (!mongoChainMethods.has(method) && !arrayCallbackMethods.has(method))) return;
+    if (!method || (!mongoChainMethods.has(method) && !arrayNames.has(method))) return;
     const receiver = mongoExpression(callee.object, scope);
     if (!receiver) return;
     const argument = node.arguments[0];
@@ -1290,7 +1353,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     return type.type === "TSTypeReference" && type.typeName.type === "Identifier" &&
       mongoDbType(annotation.scope, type.typeName.name);
   }
-  function splitSource(node: t.Node, scope: Scope, depth = 0): { receiver: StringProof; regex?: true } | undefined {
+  function splitSource(node: t.Node, scope: Scope, depth = 0): SplitProof | undefined {
     if (depth >= 16) return;
     const origin = originOf(node, scope);
     if (!origin || origin.node.type !== "CallExpression" || origin.node.callee.type !== "MemberExpression") return;
@@ -1311,16 +1374,21 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     if (!method) return;
     if (stringLikeMethods.has(method) || isStringReturningMethod(method)) {
       const receiver = stringProof(callee.object, scope);
-      if (receiver) return { kind: "method", method, receiver };
+      if (receiver) return { method, receiver };
     }
+  }
+  function arrayUse(node: t.CallExpression | t.OptionalCallExpression, scope: Scope, method: string): ArrayUse | undefined {
+    if (unsafe || !intrinsicIntact("Array") || !arrayNames.has(method)) return;
+    const callee = unwrap(node.callee);
+    if (!memberNode(callee)) return;
     const argument = node.arguments[0];
-    if (!intrinsicIntact("Array") || !arrayCallbackMethods.has(method) || !argument) return;
-    const target = reference(argument, scope);
-    const split = target && splitSource(callee.object, scope);
-    return target && split ? { kind: "splitCallback", target, ...split } : undefined;
+    const callback = argument && arrayCallbackMethods.has(method) ? reference(argument, scope) : undefined;
+    if (isArrayValue(callee.object, scope, 0, false, false, undefined, true)) return { kind: "local", method, callback };
+    const proof = splitSource(callee.object, scope);
+    if (proof) return { kind: "split", method, callback, proof };
+    if (callback && isArrayValue(callee.object, scope)) return { kind: "callback", method, callback };
   }
   const cursorNames = new Set(["toArray", "limit", "skip", "project"]);
-  const arrayNames = new Set([...arrayCallbackMethods, ...arrayReturningMethods, "join", "pop", "push", "at", "includes", "indexOf", "lastIndexOf"]);
   function callResultKind(method: string): CallResultKind {
     if (cursorNames.has(method)) return "cursorNamed";
     if (stringLikeMethods.has(method)) return "stringNamed";
@@ -1338,7 +1406,9 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     const method = memberNode(callee) ? propertyName(callee.property, callee.computed) : undefined;
     const category = origin === "call" ? callResultKind(method ?? "") : undefined;
     const text = target ? undefined : stringUse(node, scope);
-    return { caller, target, ...(text ? { stringUse: text } : {}),
+    const array = !target && method ? arrayUse(node, scope, method) : undefined;
+    return { caller, target, ...(text ? { stringUse: text } : {}), ...(array ? { arrayUse: array } : {}),
+      ...(category === "arrayNamed" && method ? { arrayMethod: method } : {}),
       ...(category === "stringNamed" && method ? { stringMethod: method } : {}), ...(mongo ? { mongo } : {}), ...(callback ? { resultCallback: callback } : {}),
       ...(origin ? { dynamicReceiver: true, receiverKind: origin } : {}),
       ...(category ? { callResultKind: category } : {}), line: lineOf(node),
@@ -1356,8 +1426,9 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     const stringReturns = values.map(({ node, scope }) => node ? stringProof(node, scope) : undefined);
     if (stringReturns.every(value => value !== undefined)) fn.stringResult = { async, returns: stringReturns };
     if (async && hasMongoClientCache(values)) fn.cachedMongoClient = true;
-    if (arrayIntact && values.every(({ node, scope }) => node && isArrayValue(node, scope, 0, true))) {
+    if (arrayIntact && values.every(({ node, scope }) => node && isArrayValue(node, scope, 0, true, true, fn.id))) {
       fn.arrayResult = async ? "async" : "sync";
+      if (!values.every(({ node, scope }) => node && isArrayValue(node, scope, 0, true, false, fn.id))) fn.arrayResultUsesSplit = true;
       continue;
     }
     const declaredDb = returnsDeclaredDb(fn.id, async);
@@ -1426,6 +1497,8 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
   const dynamicReceiverSites: Record<string, ReceiverOrigin> = Object.create(null);
   const mongoCallSites: Record<string, RecognizedCallSite> = Object.create(null);
   const stringCallSites: Record<string, RecognizedCallSite> = Object.create(null);
+  const arrayCallSites: Record<string, RecognizedCallSite> = Object.create(null);
+  const unresolvedArraySites: Record<string, string> = Object.create(null);
   const unresolvedStringSites: Record<string, string> = Object.create(null);
   const callResultSites: Record<string, CallResultKind> = Object.create(null);
   const entries: JourneyEntry[] = [];
@@ -1438,12 +1511,15 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
   const mongoPatched = [...files].some(([path, file]) =>
     file.callFacts?.mongoDriverWritten && !project.aliases?.[JSON.stringify([path, "mongodb"])]);
   const driverFrom = (path: string) => !mongoPatched && !project.aliases?.[JSON.stringify([path, "mongodb"])];
+  const changedStrings = new Set([...files.values()].flatMap(file => file.callFacts!.changedStringIntrinsics ?? []));
+  const stringIntrinsicIntact = (name: StringIntrinsic) => !changedStrings.has(name);
+  const nativeArrayResult = (usesSplit: boolean | undefined) =>
+    stringIntrinsicIntact("Array") && stringIntrinsicIntact("Object") &&
+    (!usesSplit || stringIntrinsicIntact("String") && stringIntrinsicIntact("RegExp"));
   const mongoValue = createMongoValueResolver((path, target) => {
     const id = resolved(path, target);
     return id ? functionsById.get(id) : undefined;
-  }, driverFrom);
-  const changedStrings = new Set([...files.values()].flatMap(file => file.callFacts!.changedStringIntrinsics ?? []));
-  const stringIntrinsicIntact = (name: StringIntrinsic) => !changedStrings.has(name);
+  }, driverFrom, () => nativeArrayResult(false) && stringIntrinsicIntact("Promise"), nativeArrayResult);
   const stringValue = createStringValueResolver((path, target) => {
     const id = resolved(path, target);
     return id ? functionsById.get(id) : undefined;
@@ -1460,7 +1536,7 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
         const receiver = resolved(path, callback.receiver);
         const producer = receiver ? functionsById.get(receiver) : undefined;
         proven = callback.kind === "promise" ? producer?.asyncResult :
-          producer?.arrayResult === "sync" || callback.kind === "awaitedArray" && producer?.arrayResult === "async";
+          nativeArrayResult(producer?.arrayResultUsesSplit) && (producer?.arrayResult === "sync" || callback.kind === "awaitedArray" && producer?.arrayResult === "async");
       }
       if (proven) {
         to = resolved(path, callback.target);
@@ -1468,25 +1544,44 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
       }
     }
     const site = callSiteKey(call.caller, call.line, call.column, call.range);
+    const evidence = (target: string) => ({ target, path: file.path, line: call.line, column: call.column });
     const text = call.stringUse;
     if (!to && text && stringIntrinsicIntact("String") && stringValue(path, text.receiver)) {
-      if (text.kind === "method") {
-        stringCallSites[site] = { target: "String.prototype." + text.method, path: file.path, line: call.line, column: call.column };
-        continue;
-      }
-      if (stringIntrinsicIntact("Array") && (!text.regex || stringIntrinsicIntact("RegExp"))) {
-        to = resolved(path, text.target);
-        scheduled = !!to;
+      stringCallSites[site] = evidence("String.prototype." + text.method);
+      continue;
+    }
+    let arrayMethod: string | undefined;
+    let arrayCallback: Reference | undefined;
+    const array = call.arrayUse;
+    if (!to && array && stringIntrinsicIntact("Array")) {
+      if (array.kind === "callback") {
+        if (nativeArrayResult(true)) {
+          to = resolved(path, array.callback);
+          scheduled = !!to;
+        }
+      } else {
+        const proven = array.kind === "split" ?
+          stringIntrinsicIntact("String") && (!array.proof.regex || stringIntrinsicIntact("RegExp")) &&
+            stringValue(path, array.proof.receiver) : stringIntrinsicIntact("Object");
+        if (proven) ({ method: arrayMethod, callback: arrayCallback } = array);
       }
     }
-    if (!to && call.mongo) {
+    if (!to && !arrayMethod && call.mongo) {
       const { receiver, method, callback } = call.mongo;
       const value = mongoValue(path, receiver);
-      if (value === "array" && callback) {
-        to = resolved(path, callback);
-        scheduled = !!to;
+      if (value === "array" && arrayNames.has(method) && stringIntrinsicIntact("Array")) {
+        arrayMethod = method;
+        arrayCallback = callback;
       } else if (value && mongoMethods.get(value)?.has(method)) {
-        mongoCallSites[site] = { target: "mongodb." + value + "." + method, path: file.path, line: call.line, column: call.column };
+        mongoCallSites[site] = evidence("mongodb." + value + "." + method);
+        continue;
+      }
+    }
+    if (!to && arrayMethod) {
+      to = resolved(path, arrayCallback);
+      scheduled = !!to;
+      if (!to) {
+        arrayCallSites[site] = evidence("Array.prototype." + arrayMethod);
         continue;
       }
     }
@@ -1500,6 +1595,7 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
       if (call.receiverKind) dynamicReceiverSites[site] = call.receiverKind;
       if (call.callResultKind) callResultSites[site] = call.callResultKind;
       if (call.stringMethod) unresolvedStringSites[site] = call.stringMethod;
+      if (call.arrayMethod) unresolvedArraySites[site] = call.arrayMethod;
       continue;
     }
     const key = JSON.stringify([call.caller, to]);
@@ -1528,5 +1624,5 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
     id: JSON.stringify([fn.id, "module"]), kind: "module", label: "Module invocation", path: fn.path,
     line: 1, column: 1, targets: [{ id: fn.id, label: "module body" }], unresolved: 0,
   });
-  return { functions, edges: [...edges.values()], unresolved, unresolvedByCaller, unresolvedSites, dynamicReceiverSites, mongoCallSites, stringCallSites, unresolvedStringSites, callResultSites, entries };
+  return { functions, edges: [...edges.values()], unresolved, unresolvedByCaller, unresolvedSites, dynamicReceiverSites, mongoCallSites, stringCallSites, arrayCallSites, unresolvedStringSites, unresolvedArraySites, callResultSites, entries };
 }

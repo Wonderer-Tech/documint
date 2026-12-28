@@ -10,8 +10,8 @@ const stringReturningMethods = new Set([
   "padStart", "padEnd", "charAt", "slice", "substring", "substr", "concat", "repeat", "normalize", "toString", "valueOf",
 ]);
 
-export type StringIntrinsic = "String" | "RegExp" | "JSON" | "Object" | "Array" | "URL" | "atob" | "Buffer";
-export const stringIntrinsics: StringIntrinsic[] = ["String", "RegExp", "JSON", "Object", "Array", "URL", "atob", "Buffer"];
+export type StringIntrinsic = "String" | "RegExp" | "JSON" | "Object" | "Array" | "URL" | "atob" | "Buffer" | "Promise";
+export const stringIntrinsics: StringIntrinsic[] = ["String", "RegExp", "JSON", "Object", "Array", "URL", "atob", "Buffer", "Promise"];
 export const isStringReturningMethod = (method: string) => stringReturningMethods.has(method);
 export const replacesString = (method: string) => method === "replace" || method === "replaceAll";
 
@@ -21,9 +21,7 @@ export type StringProof =
   | { kind: "method"; receiver: StringProof; regex?: true }
   | { kind: "call"; target: CallReference; awaited: boolean };
 
-export type StringUse =
-  | { kind: "method"; receiver: StringProof; method: string }
-  | { kind: "splitCallback"; receiver: StringProof; regex?: true; target: CallReference };
+export type StringUse = { receiver: StringProof; method: string };
 
 interface StringFunction {
   path: string;
