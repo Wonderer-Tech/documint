@@ -412,3 +412,50 @@ test("MongoDB provenance stops at fake cache returns, replaced cursor methods an
   assert.equal(toArray.length, 1);
   assert.ok(graph.edges.some(edge => edge.sites.some(site => site.scheduled)));
 });
+
+test("guarded string returns cross module boundaries and retain source-linked split callbacks", () => {
+  const graph = analyze({
+    "text.ts": 'export function read(value: unknown) { return typeof value === "string" ? value.trim() : ""; }',
+    "app.ts": `
+      import { read } from "./text";
+      function show(value: string) { return value; }
+      export function run(input: unknown) {
+        return read(input).toLowerCase().split(",").map(show);
+      }
+    `,
+  });
+  assert.deepEqual(Object.values(graph.stringCallSites ?? {}).map(site => site.target), [
+    "String.prototype.trim", "String.prototype.split", "String.prototype.toLowerCase",
+  ]);
+  const target = graph.functions.find(fn => fn.name === "show")!;
+  assert.ok(graph.edges.some(edge => edge.to === target.id && edge.sites.some(site => site.scheduled)));
+});
+
+test("string evidence follows exact branches and stops at unproven values and replacement hooks", () => {
+  const graph = analyze({ "app.ts": `
+    export function run(input: unknown, hook: any) {
+      typeof input !== "string" || input.trim();
+      typeof input !== "string" && (input as string).trim();
+      (input as string).trim();
+      String(input).replace(hook, "").trim();
+      String(input).replace(/x/g, "").trim();
+      JSON.stringify(undefined)?.trim();
+      JSON.stringify({ toJSON() { return undefined; } })?.trim();
+    }
+  ` });
+  const methods = Object.values(graph.stringCallSites ?? {}).map(site => [site.line, site.target]);
+  assert.deepEqual(methods, [
+    [3, "String.prototype.trim"], [6, "String.prototype.replace"],
+    [7, "String.prototype.trim"], [7, "String.prototype.replace"],
+  ]);
+});
+
+test("known intrinsic writes invalidate string proofs across workspace files", () => {
+  const graph = analyze({
+    "patch.ts": 'Object.defineProperty(RegExp.prototype, Symbol.replace, { value: customReplace });',
+    "app.ts": 'export const a = String(1).replace(/x/g, "").trim(); export const b = String(2).trim();',
+  });
+  assert.deepEqual(Object.values(graph.stringCallSites ?? {}).map(site => site.target), [
+    "String.prototype.replace", "String.prototype.trim",
+  ]);
+});

@@ -41,13 +41,6 @@ export interface MongoFunctionEvidence {
   async: boolean;
   returns: MongoExpression[];
 }
-export interface MongoCallSite {
-  target: string;
-  path: string;
-  line: number;
-  column: number;
-}
-
 interface FunctionEvidence {
   path: string;
   mongoResult?: MongoFunctionEvidence;

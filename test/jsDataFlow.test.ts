@@ -223,3 +223,20 @@ test("MongoDB driver calls carry source evidence without becoming local data tra
   assert.equal(data.unresolvedCallBreakdown?.missingSignature, 0);
   assert.ok(!edges.some(edge => edge.label === "argument 1"));
 });
+
+test("resolved string methods retain evidence and reconcile unresolved method names", () => {
+  const { data, edges } = graph({ "app.ts": `
+    export function run(unknown: () => any) {
+      String(42).padStart(4, "0").trim();
+      Buffer.from("text").toString("utf8").replaceAll("t", "T");
+      unknown().replace("a", "b");
+      unknown().endsWith("x");
+    }
+  ` });
+  assert.deepEqual({ ...data.unresolvedStringMethods }, { replace: 1, endsWith: 1 });
+  assert.equal(data.callResultBreakdown?.stringNamed, 2);
+  assert.deepEqual(data.stringCalls?.map(row => [row.target, row.count, row.example.line]), [
+    ["String.prototype.padStart", 1, 3], ["String.prototype.replaceAll", 1, 4], ["String.prototype.trim", 1, 3],
+  ]);
+  assert.ok(!edges.some(edge => edge.label === "argument 1"));
+});

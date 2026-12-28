@@ -20,7 +20,7 @@ export function securityFragments(report:FlowReport|undefined,nonce:string){
 export const securityScript=String.raw`
 (()=>{
   const root=document.getElementById('dm-security');if(!root)return;
-  const {findings,totals,coverage,omitted,sourceCount,sinkCount,unresolvedCalls,unresolvedCallBreakdown,dynamicReceiverBreakdown,producedReceiverBreakdown,callResultBreakdown,mongoCalls,rules,charts}=JSON.parse(document.getElementById('sv-data').textContent);
+  const {findings,totals,coverage,omitted,sourceCount,sinkCount,unresolvedCalls,unresolvedCallBreakdown,dynamicReceiverBreakdown,producedReceiverBreakdown,callResultBreakdown,mongoCalls,stringCalls,unresolvedStringMethods,rules,charts}=JSON.parse(document.getElementById('sv-data').textContent);
   const get=k=>root.querySelector('[data-sv="'+k+'"]');
   const make=(tag,text,p,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;p.appendChild(e);return e;};
   const button=(text,p,fn)=>{const b=make('button',text,p);b.type='button';b.onclick=fn;return b;};
@@ -52,21 +52,31 @@ export const securityScript=String.raw`
           if(origin!=='call'||!producedReceiverBreakdown.call||!callResultBreakdown)continue;
           const methodRows=make('ul',undefined,producer);
           const names={arrayNamed:'Array-like method name',stringNamed:'String-like method name',cursorNamed:'Cursor-like method name',other:'Other method name'};
-          for(const [key,label] of Object.entries(names))make('li',label+' · '+callResultBreakdown[key],methodRows);
+          for(const [key,label] of Object.entries(names)){
+            const method=make('li',undefined,methodRows);
+            make('span',label+' · '+callResultBreakdown[key],method);
+            if(key!=='stringNamed'||!callResultBreakdown[key]||!unresolvedStringMethods)continue;
+            const labels=make('ul',undefined,method);
+            for(const [name,count] of Object.entries(unresolvedStringMethods).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])))
+              make('li',name+' · '+count,labels);
+          }
         }
       }
     }
   }
-  if(mongoCalls?.length){
-    const driver=make('details',undefined,summary,'sv-note');
-    make('summary','MongoDB driver calls · '+mongoCalls.reduce((total,row)=>total+row.count,0),driver);
-    const rows=make('ul',undefined,driver);
-    for(const {target,count,example} of mongoCalls){
+  function showRecognizedCalls(label,calls){
+    if(!calls?.length)return;
+    const details=make('details',undefined,summary,'sv-note');
+    make('summary',label+' · '+calls.reduce((total,row)=>total+row.count,0),details);
+    const rows=make('ul',undefined,details);
+    for(const {target,count,example} of calls){
       const row=make('li',undefined,rows);
       make('span',target+' · '+count+' ',row);
       source(row,example.path,example.line,'Source example');
     }
   }
+  showRecognizedCalls('MongoDB driver calls',mongoCalls);
+  showRecognizedCalls('String built-in calls',stringCalls);
   for(const [key,value] of Object.entries(rules)){const o=make('option',value.title,rule);o.value=key;}
   const traceSteps = (${securityTraceSteps.toString()});
   let filtered=[],selected,page=0,tracePage=0;const size=24;
