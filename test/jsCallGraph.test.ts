@@ -579,8 +579,120 @@ test("exact Node factory bindings, Math and fresh Sets preserve receiver identit
     hash("sha256").update("text").digest("hex");
   ` });
   assert.deepEqual(Object.values(graph.runtimeCallSites ?? {}).map(site => site.target), [
-    "Set.prototype.add", "Number.prototype.toString", "node:crypto.Hash.digest", "node:crypto.Hash.update",
+    "Set.prototype.add", "Number.prototype.toString", "Math.floor", "node:crypto.Hash.digest", "node:crypto.Hash.update",
   ]);
+});
+
+test("direct host calls and built-in instances retain exact identities", () => {
+  const graph = analyze({ "app.ts": `
+    export async function run() {
+      Boolean(1);
+      Math.max(0, 3);
+      globalThis.clearTimeout(0);
+      (/abc/).test("abc");
+      const url = new URL("https://example.test");
+      url.searchParams.set("key", "value");
+      url.hostname.endsWith(".test");
+      const response = await fetch(url);
+      (await response.text()).slice(0, 5);
+      const document = new DOMParser().parseFromString("<p>Test</p>", "text/html");
+      document.querySelectorAll("p").forEach(() => {});
+      new Map().get("key");
+      new FormData().append("key", "value");
+      new Intl.DateTimeFormat("en").format(new Date());
+      const tags = [];
+      tags.push("first");
+      for (const tag of tags) publish(tag);
+    }
+  ` });
+  const targets = Object.values(graph.runtimeCallSites ?? {}).map(site => site.target);
+  for (const target of ["Boolean", "Math.max", "globalThis.clearTimeout", "RegExp.prototype.test",
+    "URLSearchParams.set", "fetch", "Response.text", "DOMParser.parseFromString", "Document.querySelectorAll",
+    "Map.prototype.get", "FormData.append", "Intl.DateTimeFormat.format"]) {
+    assert.ok(targets.includes(target), target);
+  }
+  assert.ok(graph.edges.some(edge => edge.sites.some(site => site.line === 13 && site.scheduled)));
+  assert.deepEqual(Object.values(graph.stringCallSites ?? {}).map(site => site.target), [
+    "String.prototype.endsWith", "String.prototype.slice",
+  ]);
+  assert.ok(Object.values(graph.arrayCallSites ?? {}).some(site => site.target === "Array.prototype.push"));
+});
+
+test("runtime contracts refuse shadows, patchable receivers and unawaited results", () => {
+  const graph = analyze({
+    "patched.ts": 'RegExp.prototype.test = alternate; window.clearTimeout = alternate; Date.prototype.getTime = alternate;',
+    "app.ts": `
+      export async function run(Boolean: any, Math: any, URL: any) {
+        Boolean(1);
+        Math.max(1, 2);
+        new URL("https://example.test").toString();
+        /abc/.test("abc");
+        globalThis.clearTimeout(42);
+        new Date().getTime();
+        const form = new FormData();
+        form.append = alternate;
+        form.append("key", "value");
+        fetch("/").json();
+        const response = await fetch("/");
+        response.text = alternate;
+        (await response.text()).slice(0, 5);
+      }
+    `,
+  });
+  assert.deepEqual(Object.values(graph.runtimeCallSites ?? {}).map(site => site.target), ["fetch", "fetch"]);
+  assert.deepEqual(Object.values(graph.stringCallSites ?? {}), []);
+});
+
+test("React dispatch, cache wrappers and package methods require exact imports", () => {
+  const app = `
+    import { cache as memo, useState } from "react";
+    import { NextResponse } from "next/server";
+    import { ObjectId } from "mongodb";
+    import { headers, cookies } from "next/headers";
+    const read = memo((id: string) => id);
+    export async function load() {
+      const [, select] = useState(null);
+      select(read("row"));
+      (await headers()).get("content-type");
+      (await cookies()).has("session");
+      ObjectId.isValid("row");
+      NextResponse.json({});
+    }
+  `;
+  const graph = analyze({ "app.ts": app });
+  assert.deepEqual(Object.values(graph.runtimeCallSites ?? {}).map(site => site.target), [
+    "React.useState setState", "Headers.get", "Next.js Cookies.has", "mongodb.ObjectId.isValid", "NextResponse.json",
+  ]);
+  assert.ok(graph.edges.some(edge => edge.sites.some(site => site.line === 9 && !site.scheduled)));
+  const remapped = analyze({
+    "app.ts": app,
+    "fake.ts": "export const cache = any, useState = any, NextResponse = any, ObjectId = any, headers = any, cookies = any;",
+    "tsconfig.json": '{"compilerOptions":{"paths":{"react":["./fake.ts"],"next/server":["./fake.ts"],"next/headers":["./fake.ts"],"mongodb":["./fake.ts"]}}}',
+  });
+  assert.deepEqual(Object.values(remapped.runtimeCallSites ?? {}), []);
+  assert.ok(!remapped.edges.some(edge => edge.sites.some(site => site.line === 9)));
+});
+
+test("imported literal arrays keep callback evidence until any consumer can alter their methods", () => {
+  const files = {
+    "data.ts": 'export const records = [{ id: 1 }];',
+    "client.ts": 'import { records } from "./data"; export const ids = records.map(row => row.id);',
+  };
+  const graph = analyze(files);
+  assert.ok(graph.edges.some(edge => edge.from === "client.ts:module" && edge.sites.some(site => site.scheduled)));
+  for (const usage of [
+    'import { records } from "./data"; records.map = custom;',
+    'import { records } from "./data"; publish(records);',
+    'import { records } from "./data"; records.map((value, index, source) => publish(source));',
+    'import * as data from "./data"; publish(data);',
+    'import { records } from "./data"; export { records };',
+    'export { records as forwarded } from "./data";',
+    'const data = require("./data"); publish(data);',
+    'const loaded = import("./data");',
+  ]) {
+    const changed = analyze({ ...files, "other.ts": usage });
+    assert.ok(!changed.edges.some(edge => edge.from === "client.ts:module" && edge.sites.some(site => site.scheduled)), usage);
+  }
 });
 
 test("DOM argument evidence crosses closed helpers but stops at unknown and escaped calls", () => {

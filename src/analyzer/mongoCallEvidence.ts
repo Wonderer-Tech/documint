@@ -38,7 +38,7 @@ export type MongoExpression =
   | { kind: "call"; target: CallReference }
   | { kind: "await"; value: MongoExpression }
   | { kind: "method"; name: string; value: MongoExpression }
-  | { kind: "declaredDb"; client: MongoExpression };
+  | { kind: "declaredClient"; client: MongoExpression };
 
 export interface MongoFunctionEvidence {
   async: boolean;
@@ -84,16 +84,16 @@ export function createMongoValueResolver(
         const result = prove(path, expression.value, seen, budget);
         return result?.startsWith("promise:") ? result.slice("promise:".length) as Value : result;
       }
-      case "declaredDb": {
+      case "declaredClient": {
         if (!isDriver(path)) return;
         const client = prove(path, expression.client, seen, budget);
-        if (client === "MongoClient") return "Db";
+        if (client === "MongoClient") return client;
         // For a typed Db boundary backed by a cached client, corroborate the
         // driver import with the exact factory's constructor-backed cache writes.
         const source = expression.client.kind === "await" ? expression.client.value : undefined;
         if (source?.kind === "call") {
           const factory = resolve(path, source.target);
-          if (factory?.cachedMongoClient && isDriver(factory.path)) return "Db";
+          if (factory?.cachedMongoClient && isDriver(factory.path)) return "MongoClient";
         }
         return;
       }

@@ -175,10 +175,10 @@ test("dynamic receiver origin breakdown accounts for each unresolved member call
     export function run(input: any, create: () => any) {
       const api = client;
       api.send(input);
-      Math.floor(input);
+      Math.unavailable(input);
       create().send(input);
       input.client.send(input);
-      /x/.test(input);
+      /x/.unavailable(input);
       input.send();
     }
   ` });

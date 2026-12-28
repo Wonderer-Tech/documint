@@ -1,4 +1,5 @@
 import type { CallReference } from "./mongoCallEvidence";
+import type { RuntimeProof } from "./runtimeCallEvidence";
 
 export const stringLikeMethods = new Set([
   "trim", "trimStart", "trimEnd", "replace", "replaceAll", "split", "match", "matchAll",
@@ -17,6 +18,7 @@ export const replacesString = (method: string) => method === "replace" || method
 
 export type StringProof =
   | { kind: "primitive"; intrinsic?: "String" | "JSON" | "URL" | "atob" | "Buffer" }
+  | { kind: "runtime"; value: RuntimeProof }
   | { kind: "both"; left: StringProof; right: StringProof }
   | { kind: "method"; receiver: StringProof; regex?: true }
   | { kind: "call"; target: CallReference; awaited: boolean };
@@ -31,6 +33,7 @@ interface StringFunction {
 export function createStringValueResolver(
   resolve: (path: string, target: CallReference) => StringFunction | undefined,
   intact: (name: StringIntrinsic) => boolean,
+  runtimeString: (path: string, proof: RuntimeProof) => boolean,
 ) {
   const confirmed = new Set<StringFunction>();
   function prove(path: string, proof: StringProof, stack: Set<StringFunction>, budget: { remaining: number }): boolean {
@@ -39,6 +42,8 @@ export function createStringValueResolver(
       case "primitive":
         return !proof.intrinsic || intact(proof.intrinsic) &&
           (proof.intrinsic !== "JSON" || intact("Object") && intact("Array"));
+      case "runtime":
+        return runtimeString(path, proof.value);
       case "both":
         return prove(path, proof.left, stack, budget) && prove(path, proof.right, stack, budget);
       case "method":
