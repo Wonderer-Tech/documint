@@ -23,10 +23,12 @@ interface EntryFact {
   api?: ApiRouteRegistration;
 }
 export interface WebStep { form?:boolean; owner:string; path:string; line:number; method:string; url?:string; database?:string }
+export type UnresolvedCallReason = "externalImport" | "dynamicReceiver" | "localBinding" | "ambiguousSite" | "missingSignature";
+
 export interface CallFacts {
   webSteps?:WebStep[];
   functions: CallFunction[];
-  calls: { caller: string; target?: Reference; render?:boolean; dispatch?:boolean; scheduled?:boolean; line: number; column: number }[];
+  calls: { caller: string; target?: Reference; dynamicReceiver?: boolean; render?:boolean; dispatch?:boolean; scheduled?:boolean; line: number; column: number }[];
   exports: { name: string; target?: Reference }[];
   stars: string[];
   data?: DataFacts;
@@ -38,6 +40,7 @@ export interface CallGraph {
   edges: { from: string; to: string; sites: { line: number; column: number; render?:boolean; dispatch?:boolean; scheduled?:boolean }[] }[];
   unresolved: number;
   unresolvedByCaller: Record<string, number>;
+  unresolvedSites?: Record<string, UnresolvedCallReason>;
   entries: JourneyEntry[];
 }
 
@@ -115,6 +118,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
   const renders: {caller:string; node:t.JSXOpeningElement; scope:Scope}[]=[];
   const jsxHandlers: { node: t.JSXAttribute; scope: Scope }[] = [];
   const receiverWrites: { node: t.Node; scope: Scope }[] = [];
+  const receiverAliases: { left: string; right: string; scope: Scope }[] = [];
   const writes: { name: string; scope: Scope }[] = [];
   const stars: string[] = [];
   const candidates: { name:string; node:t.Node; scope:Scope; binding:Binding }[] = [];
@@ -243,6 +247,9 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
             binding.actionState = { call: init, scope };
           }
           bind(target, name, binding);
+          if (decl.id.type === "Identifier" && init?.type === "Identifier") {
+            receiverAliases.push({ left: name, right: init.name, scope });
+          }
           if(binding.value&&"id" in binding.value&&init)candidate(name,init,target,binding);
           const actual = target.bindings.get(name)?.data;
           if (actual) dataTargets.push(actual);
@@ -288,6 +295,12 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       bind(scope, name, { data: data.declaration(node.param!, caller, name, "binding") });
     if (node.type === "AssignmentExpression" && unwrap(node.left).type === "Identifier")
       data.assignment(unwrap(node.left) as t.Identifier, node.right, scope, caller, node, node.operator);
+    if (node.type === "AssignmentExpression" && node.operator === "=") {
+      const left = unwrap(node.left), right = unwrap(node.right);
+      if (left.type === "Identifier" && right.type === "Identifier") {
+        receiverAliases.push({ left: left.name, right: right.name, scope });
+      }
+    }
     if (node.type === "ReturnStatement" && node.argument) data.returned(node.argument, scope, caller, node);
     if(node.type==="JSXOpeningElement" && node.name.type==="JSXIdentifier" && ["form","button","input"].includes(node.name.name))forms.push({node,scope,caller});
     if(node.type==="JSXOpeningElement" && (node.name.type==="JSXMemberExpression" ||
@@ -786,6 +799,26 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     const binding = receiver.type === "Identifier" ? lookup(scope, receiver.name) : undefined;
     return binding ? [binding] : [];
   }));
+  // An assignment through any known alias invalidates the array-method
+  // assumption for the whole alias set, regardless of source order.
+  const relatedBindings = new Map<Binding, Set<Binding>>();
+  for (const alias of receiverAliases) {
+    const left = lookup(alias.scope, alias.left), right = lookup(alias.scope, alias.right);
+    if (!left || !right || left === right) continue;
+    for (const [from, to] of [[left, right], [right, left]]) {
+      const neighbors = relatedBindings.get(from) ?? new Set<Binding>();
+      neighbors.add(to);
+      relatedBindings.set(from, neighbors);
+    }
+  }
+  const modifiedQueue = [...modifiedReceivers];
+  for (let i = 0; i < modifiedQueue.length; i++) {
+    for (const binding of relatedBindings.get(modifiedQueue[i]) ?? []) {
+      if (modifiedReceivers.has(binding)) continue;
+      modifiedReceivers.add(binding);
+      modifiedQueue.push(binding);
+    }
+  }
   const runtimeCallbacks = new Set(["setTimeout", "setInterval", "queueMicrotask", "requestAnimationFrame"]);
   function isArrayFactory(callee: t.Node, scope: Scope): boolean {
     return callee.type === "MemberExpression" && callee.object.type === "Identifier" &&
@@ -826,7 +859,10 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     const direct = reference(node.callee, scope);
     const dispatch = direct ? undefined : actionStateReference(node.callee, scope);
     const scheduled = callbackReference(node, scope, direct);
-    return { caller, target: scheduled ?? dispatch ?? direct, line: lineOf(node),
+    const target = scheduled ?? dispatch ?? direct;
+    const callee = unwrap(node.callee);
+    return { caller, target, ...(!target && (callee.type === "MemberExpression" || callee.type === "OptionalMemberExpression")
+      ? { dynamicReceiver: true } : {}), line: lineOf(node),
       column: (node.loc?.start.column ?? 0) + 1, ...(dispatch ? { dispatch: true } : {}),
       ...(scheduled ? { scheduled: true } : {}) };
   });
@@ -880,6 +916,7 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
   }
   const edges = new Map<string, CallGraph["edges"][number]>();
   const unresolvedByCaller: Record<string, number> = Object.create(null);
+  const unresolvedSites: Record<string, UnresolvedCallReason> = Object.create(null);
   const entries: JourneyEntry[] = [];
   let unresolved = 0;
   function resolved(path: string, target?: Reference): Result {
@@ -889,7 +926,16 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
   }
   for (const [path, file] of files) for (const call of file.callFacts!.calls) {
     const to = resolved(path, call.target);
-    if (!to) { unresolved++; unresolvedByCaller[call.caller] = (unresolvedByCaller[call.caller] ?? 0) + 1; continue; }
+    if (!to) {
+      unresolved++;
+      unresolvedByCaller[call.caller] = (unresolvedByCaller[call.caller] ?? 0) + 1;
+      const source = call.target && "source" in call.target ? call.target.source : undefined;
+      const external = source && !source.startsWith(".") && !source.startsWith("/") &&
+        !source.startsWith("@/") && !source.startsWith("#") && !imports.get(path)?.get(source);
+      unresolvedSites[JSON.stringify([call.caller, call.line, call.column])] =
+        external ? "externalImport" : call.dynamicReceiver ? "dynamicReceiver" : "localBinding";
+      continue;
+    }
     const key = JSON.stringify([call.caller, to]);
     let edge = edges.get(key);
     if (!edge) { edge = { from: call.caller, to, sites: [] }; edges.set(key, edge); }
@@ -916,5 +962,5 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
     id: JSON.stringify([fn.id, "module"]), kind: "module", label: "Module invocation", path: fn.path,
     line: 1, column: 1, targets: [{ id: fn.id, label: "module body" }], unresolved: 0,
   });
-  return { functions, edges: [...edges.values()], unresolved, unresolvedByCaller, entries };
+  return { functions, edges: [...edges.values()], unresolved, unresolvedByCaller, unresolvedSites, entries };
 }

@@ -2,7 +2,7 @@
 // masked; no values are evaluated and no runtime ordering is inferred.
 import { relativeModulePath } from "./jsModuleResolution";
 import type * as t from "@babel/types";
-import type { CallGraph, CallFunction } from "./jsCallGraph";
+import type { CallGraph, CallFunction, UnresolvedCallReason } from "./jsCallGraph";
 
 export type DataKind = "binding" | "parameter" | "expression" | "argument" | "result" | "return";
 export interface DataNode {
@@ -15,7 +15,7 @@ interface DataSignature { owner: string; parameters: string[][]; rest?: number; 
 type DataExport = string | { source: string; name: string };
 interface DataImport { source: string; name: string; local: string; site: DataSite }
 export interface DataFacts { path: string; imports: DataImport[]; exports: { name: string; target?: DataExport }[]; stars: string[]; nodes: DataNode[]; edges: DataEdge[]; calls: DataCall[]; signatures: DataSignature[] }
-export interface DataGraph { nodes: DataNode[]; edges: DataEdge[]; functions: CallFunction[]; unresolvedCalls: number }
+export interface DataGraph { nodes: DataNode[]; edges: DataEdge[]; functions: CallFunction[]; unresolvedCalls: number; unresolvedCallBreakdown?: Record<UnresolvedCallReason, number> }
 
 const keyOfSite = (caller: string, line: number, column: number) => JSON.stringify([caller, line, column]);
 
@@ -220,6 +220,9 @@ export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: st
   for (const edge of graph.edges) for (const site of edge.sites)
     calls.set(keyOfSite(edge.from, site.line, site.column), { target: edge.to, dispatch: site.dispatch, scheduled: site.scheduled });
   let unresolvedCalls = 0;
+  const unresolvedCallBreakdown: Record<UnresolvedCallReason, number> = {
+    externalImport: 0, dynamicReceiver: 0, localBinding: 0, ambiguousSite: 0, missingSignature: 0,
+  };
   // Nested invocation expressions can share a starting position (f()()).
   // The existing public call-site coordinates cannot disambiguate them.
   const occurrences = new Map<string, number>();
@@ -232,7 +235,13 @@ export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: st
     const target = occurrences.get(key) === 1 ? calls.get(key) : undefined;
     if (target?.scheduled) continue;
     const signature = target && signatures.get(target.target);
-    if (!signature) { unresolvedCalls++; continue; }
+    if (!signature) {
+      unresolvedCalls++;
+      const reason = occurrences.get(key) !== 1 ? "ambiguousSite"
+        : target ? "missingSignature" : graph.unresolvedSites?.[key] ?? "localBinding";
+      unresolvedCallBreakdown[reason]++;
+      continue;
+    }
     for (const [i, arg] of call.args.entries()) {
       if (!arg) continue;
       const parameterIndex = i + (target?.dispatch ? 1 : 0);
@@ -245,5 +254,5 @@ export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: st
       from: value, to: call.result, label: signature.async ? "promised value" : "result", site: call.site,
     });
   }
-  return { nodes, edges, functions: graph.functions, unresolvedCalls };
+  return { nodes, edges, functions: graph.functions, unresolvedCalls, unresolvedCallBreakdown };
 }

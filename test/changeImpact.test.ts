@@ -151,7 +151,9 @@ test("offline impact controls execute the serialized engine and navigate complet
   get("impact-category").onchange!();
   assert.ok((get("impact-list").children as Element[]).some(row =>
     (row.children[0] as Element).textContent === "Express POST"));
+  const reads = loaded.length;
   get("search").value = "no match at all";
   get("search").oninput!();
+  assert.equal(loaded.length, reads, "inventory search does not fetch diagram detail");
   assert.equal(get("impact-panel").hidden,true);
 });

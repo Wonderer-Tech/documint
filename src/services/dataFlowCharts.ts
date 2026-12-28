@@ -56,14 +56,27 @@ export function* dataFlowCharts(graph: DataGraph): Generator<Flow & { group: str
         }
       }
     });
-    for (let offset = 0; offset < ordered.length; offset += 18) {
-      const page = ordered.slice(offset, offset + 18);
+    const salient = (id: string) => nodes.get(id)?.kind !== "expression";
+    const incoming = new Set(ordered.filter(edge => salient(edge.from)).map(edge => edge.to));
+    const outgoing = new Set(ordered.filter(edge => salient(edge.to)).map(edge => edge.from));
+    const overview = ordered.length <= 18 ? ordered : ordered.filter(edge => {
+      const from = nodes.get(edge.from)!, to = nodes.get(edge.to)!;
+      // Preserve actual edges for named values and transfers. A simple
+      // expression stays when it connects two meaningful value nodes.
+      return from.owner !== to.owner ||
+        salient(edge.from) && (salient(edge.to) || outgoing.has(edge.to)) ||
+        salient(edge.to) && incoming.has(edge.from);
+    });
+    const views = [{ group: "Data flow", sequence: overview }];
+    if (overview.length < ordered.length) views.push({ group: "Data flow details", sequence: ordered });
+    for (const { group, sequence } of views) for (let offset = 0; offset < sequence.length; offset += 18) {
+      const page = sequence.slice(offset, offset + 18);
       const ids = [...new Set(page.flatMap(e => [e.from, e.to]))];
       const index = new Map(ids.map((id, i) => [id, i]));
       yield {
-        group: "Data flow", functionId: owner,
+        group, functionId: owner,
         title: fn.name + " · " + normalizeProjectPath(fn.path) + ":" + fn.line +
-          (ordered.length > 18 ? " · page " + (offset / 18 + 1) + "/" + Math.ceil(ordered.length / 18) : ""),
+          (sequence.length > 18 ? " · page " + (offset / 18 + 1) + "/" + Math.ceil(sequence.length / 18) : ""),
         nodes: ids.map(id => {
           const n = nodes.get(id)!;
           return { label: n.label, path: normalizeProjectPath(n.path), line: n.line, dataId: id,

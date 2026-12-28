@@ -124,3 +124,25 @@ test("ambiguous value re-exports and type-only imports never get invented data t
   });
   assert.ok(!edges.some(e => e.label === "import value"));
 });
+
+test("unresolved calls retain a reconciled breakdown without promoting unknown targets", () => {
+  const { data } = graph({ "app.ts": 'import { read } from "node:fs"; function run(obj: any) { read(); obj.run(); missing(); }' });
+  assert.equal(data.unresolvedCalls, 3);
+  assert.deepEqual(data.unresolvedCallBreakdown, {
+    externalImport: 1, dynamicReceiver: 1, localBinding: 1, ambiguousSite: 0, missingSignature: 0,
+  });
+});
+
+test("wide data flow uses a named-value overview and retains expression edges in details", () => {
+  const { data } = graph({ "app.ts": `export function run(input: number) {
+    const value = input + 1;
+    const presentation = [${Array.from({ length: 24 }, (_, i) => `[1 + ${i}, 2 * ${i}]`).join(",")}];
+    return value;
+  }` });
+  const charts = [...dataFlowCharts(data)];
+  const overview = charts.filter(c => c.group === "Data flow");
+  const details = charts.filter(c => c.group === "Data flow details");
+  assert.ok(details.length > overview.length && overview.length > 0);
+  assert.ok(overview.some(c => c.nodes.some(n => n.label === "value")));
+  assert.ok(details.flatMap(c => c.edges).length > overview.flatMap(c => c.edges).length);
+});

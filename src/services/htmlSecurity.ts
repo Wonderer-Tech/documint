@@ -20,7 +20,7 @@ export function securityFragments(report:FlowReport|undefined,nonce:string){
 export const securityScript=String.raw`
 (()=>{
   const root=document.getElementById('dm-security');if(!root)return;
-  const {findings,totals,coverage,omitted,sourceCount,sinkCount,unresolvedCalls,rules,charts}=JSON.parse(document.getElementById('sv-data').textContent);
+  const {findings,totals,coverage,omitted,sourceCount,sinkCount,unresolvedCalls,unresolvedCallBreakdown,rules,charts}=JSON.parse(document.getElementById('sv-data').textContent);
   const get=k=>root.querySelector('[data-sv="'+k+'"]');
   const make=(tag,text,p,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;p.appendChild(e);return e;};
   const button=(text,p,fn)=>{const b=make('button',text,p);b.type='button';b.onclick=fn;return b;};
@@ -29,6 +29,13 @@ export const securityScript=String.raw`
   for(const k of Object.keys(labels)){const b=button(undefined,summary,()=>{severity.value=k;refresh();});b.dataset.severity=k;make('strong',String(totals[k]),b);make('span',labels[k],b);}
   const cb=button(undefined,summary,()=>{severity.value='coverage';refresh();});make('strong',coverage.filter(f=>f.state==='measured'||f.state==='limited').length+' / '+coverage.length,cb);make('span','Files checked',cb);
   make('p',sourceCount+' tracked sources · '+sinkCount+' recognized sink sites · '+unresolvedCalls+' unresolved graph calls'+(omitted?' · '+omitted+' findings omitted by safety limits':''),summary,'sv-note');
+  if(unresolvedCallBreakdown){
+    const breakdown=make('details',undefined,summary,'sv-note');
+    make('summary','Unresolved call breakdown',breakdown);
+    const rows=make('ul',undefined,breakdown);
+    const reasons={externalImport:'External import',dynamicReceiver:'Dynamic receiver',localBinding:'Unresolved local binding or import',ambiguousSite:'Ambiguous call-site coordinates',missingSignature:'Resolved callee with no data-flow signature'};
+    for(const [key,label] of Object.entries(reasons))make('li',label+' · '+unresolvedCallBreakdown[key],rows);
+  }
   for(const [key,value] of Object.entries(rules)){const o=make('option',value.title,rule);o.value=key;}
   const traceSteps = (${securityTraceSteps.toString()});
   let filtered=[],selected,page=0,tracePage=0;const size=24;

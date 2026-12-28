@@ -26,7 +26,7 @@ export function flowFragments(report: FlowReport | undefined, nonce: string) {
     firstCallId: nodes[0]?.callId,
     firstPath: nodes[0]?.path,
     paths: [...new Set(nodes.map(node => node.path))],
-    dataIds: chart.group === "Data flow"
+    dataIds: chart.group === "Data flow" || chart.group === "Data flow details"
       ? [...new Set(nodes.flatMap(node => node.dataId ? [compactId(node.dataId)] : []))] : undefined,
     hasEdges: edges.length > 0,
   }));
@@ -35,7 +35,15 @@ export function flowFragments(report: FlowReport | undefined, nonce: string) {
     nodes: nodes.map(node => node.dataId ? { ...node, dataId: compactId(node.dataId) } : node),
     edges,
   }));
-  const payloads = chunks("chart", details) + chunks("layout", report.layouts);
+  const terms = new Map<string, number>();
+  const searchRows = report.charts.map(chart => [...new Set(chart.nodes.map(node => {
+    const term = (node.path + " " + node.label).toLowerCase();
+    if (!terms.has(term)) terms.set(term, terms.size);
+    return terms.get(term)!;
+  }))]);
+  const searchData = encode({ terms: [...terms.keys()], rows: searchRows });
+  const payloads = chunks("chart", details) + chunks("layout", report.layouts) +
+    `<script nonce="${nonce}" type="application/json" id="df-search">${searchData}</script>`;
   return {
     toc: '<ul><li><a class="toc-link level-1" href="#dm-flows"><span class="toc-text">Flow explorer</span></a></li></ul>',
     styles,

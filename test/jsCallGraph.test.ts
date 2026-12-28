@@ -194,3 +194,21 @@ test("explicit aliases obey scoped JSONC configs, target order, shadowing and am
   assert.deepEqual(p.internalDependencies.map(e=>e.to).sort(),["src/sub/work.ts","src/work.ts"]);
   assert.equal(p.callGraph!.edges.length,2);
 });
+
+test("array callback edges are invalidated through a chain of receiver aliases", () => {
+  const graph = analyze({ "app.ts": `
+    function actual() {}
+    function replaced() {}
+    export function run() {
+      const original = [1];
+      const first = original;
+      let last;
+      last = first;
+      last.map = replaced;
+      original.map(actual);
+    }
+  ` });
+  const run = graph.functions.find(f => f.name === "run")!;
+  assert.equal(graph.edges.some(e => e.from === run.id), false);
+  assert.equal(graph.unresolvedSites?.[Object.keys(graph.unresolvedSites)[0]], "dynamicReceiver");
+});

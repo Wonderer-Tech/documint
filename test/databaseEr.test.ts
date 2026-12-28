@@ -179,3 +179,18 @@ export function write() {
   ]);
   assert.deepEqual(model.mongoOperations?.map(op => op.method), ["insertOne", "aggregate"]);
 });
+
+test("Mongo CRUD respects block, catch and loop bindings that shadow a collection", async () => {
+  const model = await buildDatabaseEr([
+    file("db.ts", 'import type { Collection } from "mongodb"; export function items(): Collection<Item> { return db.collection<Item>("items"); }', "typescript"),
+    file("service.ts", `import {items} from "./db";
+      function save(fake: any) {
+        const records = items();
+        { const {records} = fake; records.insertOne({}); }
+        try {} catch (records) { records.deleteOne({}); }
+        for (const records of fake) { records.updateOne({}); }
+        records.find();
+      }`, "typescript"),
+  ]);
+  assert.deepEqual(model.mongoOperations?.map(op => [op.collection, op.method]), [["items", "find"]]);
+});

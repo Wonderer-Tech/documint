@@ -1,4 +1,4 @@
-import { VISITOR_KEYS } from "@babel/types";
+import { getBindingIdentifiers, VISITOR_KEYS } from "@babel/types";
 import type * as t from "@babel/types";
 import type { WorkspaceFile } from "../types";
 import { erId, erName, type ErEntity, type ErField, type ErReference } from "./erEvidence";
@@ -98,6 +98,19 @@ export function analyzeMongo(files: WorkspaceFile[], cancelled: () => boolean) {
     const routines = target?.routines.filter(r => r.name === (imported?.name ?? name) && (!imported || r.exported));
     return target && routines?.length === 1 ? { unit: target, routine: routines[0] } : undefined;
   }
+  const localNames = (statements: readonly t.Node[]) => statements.flatMap(statement => {
+    if (statement.type === "VariableDeclaration") return statement.declarations.flatMap(decl =>
+      Object.keys(getBindingIdentifiers(decl.id)));
+    if (statement.type === "FunctionDeclaration" || statement.type === "ClassDeclaration") return statement.id ? [statement.id.name] : [];
+    return [];
+  });
+  const shadowsRoutine = (routine: Routine, node: t.Node | null | undefined) => {
+    const call = unawait(node);
+    if (call?.type !== "CallExpression" || call.callee.type !== "Identifier") return false;
+    const name = call.callee.name;
+    return localNames(routine.node.body.body).includes(name) ||
+      routine.node.params.some(param => Object.prototype.hasOwnProperty.call(getBindingIdentifiers(param), name));
+  };
   const collectionByRoutine = new Map<t.FunctionDeclaration, ErEntity>();
   const declarations = (routine: Routine) => routine.node.body.body.flatMap(statement =>
     statement.type === "VariableDeclaration" && statement.kind === "const" ? statement.declarations : []);
@@ -111,7 +124,7 @@ export function analyzeMongo(files: WorkspaceFile[], cancelled: () => boolean) {
       const name = literal(call?.args[0]);
       if (call?.name !== "collection" || !name) continue;
       const receiver = call.receiver.type === "Identifier" ? initializer(routine, call.receiver.name) : call.receiver;
-      const producer = resolveRoutine(unit, unawait(receiver));
+      const producer = shadowsRoutine(routine, receiver) ? undefined : resolveRoutine(unit, unawait(receiver));
       if (!mongoReturn(unit, routine, "Collection") && !(producer && mongoReturn(producer.unit, producer.routine, "Db"))) continue;
       const typeName = call.argument?.type === "TSTypeReference" && call.argument.typeName.type === "Identifier"
         ? call.argument.typeName.name : undefined;
@@ -128,15 +141,28 @@ export function analyzeMongo(files: WorkspaceFile[], cancelled: () => boolean) {
   for (const unit of units.values()) for (const routine of unit.routines) {
     const collections = new Map<string, ErEntity>();
     for (const decl of declarations(routine)) {
-      const producer = resolveRoutine(unit, unawait(decl.init));
+      const producer = shadowsRoutine(routine, decl.init) ? undefined : resolveRoutine(unit, unawait(decl.init));
       const entity = producer && collectionByRoutine.get(producer.routine.node);
       if (entity && decl.id.type === "Identifier") collections.set(decl.id.name, entity);
     }
-    function walk(node: t.Node) {
+    function walk(node: t.Node, visible: ReadonlyMap<string, ErEntity>) {
       // Callback bodies can shadow or replace outer bindings.
       if (/Function|Method/.test(node.type)) return;
+      // Mask block bindings before inspecting statements, including uses
+      // preceding a lexical declaration. Keep outer evidence after the block.
+      const declarations = node.type === "BlockStatement" && node !== routine.node.body ? node.body
+        : node.type === "ForStatement" && node.init ? [node.init]
+        : node.type === "ForOfStatement" || node.type === "ForInStatement" ? [node.left]
+        : node.type === "SwitchStatement" ? node.cases.flatMap(branch => branch.consequent) : [];
+      const shadowed = localNames(declarations);
+      if (node.type === "CatchClause" && node.param) shadowed.push(...Object.keys(getBindingIdentifiers(node.param)));
+      if (shadowed.some(name => visible.has(name))) {
+        const scoped = new Map(visible);
+        for (const name of shadowed) scoped.delete(name);
+        visible = scoped;
+      }
       const call = member(node);
-      const entity = call?.receiver.type === "Identifier" ? collections.get(call.receiver.name) : undefined;
+      const entity = call?.receiver.type === "Identifier" ? visible.get(call.receiver.name) : undefined;
       if (entity && call?.name && operations.has(call.name)) {
         crud.push({ owner: unit.file.path + ":" + routine.node.start, path: unit.file.path,
           line: line(node), method: call.name, collection: entity.name });
@@ -157,10 +183,10 @@ export function analyzeMongo(files: WorkspaceFile[], cancelled: () => boolean) {
       }
       for (const key of VISITOR_KEYS[node.type] ?? []) {
         const value = (node as unknown as Record<string, unknown>)[key];
-        for (const child of Array.isArray(value) ? value : [value]) if (child && typeof child === "object" && "type" in child) walk(child as t.Node);
+        for (const child of Array.isArray(value) ? value : [value]) if (child && typeof child === "object" && "type" in child) walk(child as t.Node, visible);
       }
     }
-    walk(routine.node.body);
+    walk(routine.node.body, collections);
   }
   const collectionStem = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "").replace(/s$/, "");
   for (const entity of entities) for (const field of entity.fields) {

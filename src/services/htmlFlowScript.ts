@@ -34,6 +34,7 @@ export const flowScript = String.raw`
     parent.appendChild(el);
     return el;
   };
+  const dataGroup = group => group === 'Data flow' || group === 'Data flow details';
   const related = new Map(), callFocus = new Map(), dataPages = new Map(), functionCharts = new Map();
   const chartsByGroup = new Map();
   charts.forEach((chart, index) => {
@@ -41,11 +42,11 @@ export const flowScript = String.raw`
     indices.push(index);
     chartsByGroup.set(chart.group, indices);
   });
-  for (const group of ['Execution','Calls','Data flow','Feature journey','Business workflow','React hierarchy','Server actions','Form workflow','Structure','Imports','Symbols']) {
+  for (const group of ['Execution','Calls','Data flow','Data flow details','Feature journey','Business workflow','React hierarchy','Server actions','Form workflow','Structure','Imports','Symbols']) {
     for (const i of chartsByGroup.get(group) || []) {
       const chart = charts[i];
       if (group === 'Calls' && !callFocus.has(chart.firstCallId)) callFocus.set(chart.firstCallId, i);
-      if (group === 'Data flow') for (const id of chart.dataIds || []) {
+      if (dataGroup(group)) for (const id of chart.dataIds || []) {
         if (!dataPages.has(id)) dataPages.set(id, []);
         dataPages.get(id).push(i);
       }
@@ -54,7 +55,7 @@ export const flowScript = String.raw`
         const map = functionCharts.get(chart.functionId);
         if (!map.has(group)) map.set(group, i);
       }
-      const paths = group === 'Calls' || group === 'Data flow' || ['Feature journey','Business workflow','React hierarchy','Form workflow','Server actions','Security'].includes(group) ? chart.paths : [chart.firstPath];
+      const paths = group === 'Calls' || dataGroup(group) || ['Feature journey','Business workflow','React hierarchy','Form workflow','Server actions','Security'].includes(group) ? chart.paths : [chart.firstPath];
       for (const path of paths) {
         if (!related.has(path)) related.set(path, []);
         related.get(path).push(i);
@@ -133,16 +134,16 @@ export const flowScript = String.raw`
     const impactFunction = node.callId || chart.functionId;
     const impactTarget = impactOptions.get(JSON.stringify([impactFunction ? 'function' : 'file',impactFunction || path]));
     const currentChart = Number(picker.value);
-    const tracePages = chart.group === 'Data flow' ? dataPages.get(node.dataId) || [] : [];
+    const tracePages = dataGroup(chart.group) ? dataPages.get(node.dataId) || [] : [];
     const nextTracePage = tracePages.length > 1 ? tracePages[(tracePages.indexOf(currentChart) + 1) % tracePages.length] : -1;
     const target = chart.group === 'Change impact' ? (impactTarget === Number(picker.value) ? -1 : impactTarget ?? -1) : chart.group === 'Calls' ? (callFocus.get(node.callId) ?? -1) :
-      chart.group === 'Data flow' ? nextTracePage :
+      dataGroup(chart.group) ? nextTracePage :
       (related.get(path)?.find(i => charts[i] !== chart) ?? -1);
-    get('open').textContent = chart.group === 'Change impact' ? 'Inspect impact' : chart.group === 'Calls' ? 'Explore calls' : chart.group === 'Data flow' ? 'Explore data' : 'Open flow';
+    get('open').textContent = chart.group === 'Change impact' ? 'Inspect impact' : chart.group === 'Calls' ? 'Explore calls' : dataGroup(chart.group) ? 'Explore data' : 'Open flow';
     get('open').hidden = chart.group === 'Architecture comparison' || target < 0 || charts[target] === chart || chart.group === 'Execution' || chart.group === 'Feature journey' || chart.group === 'Change impact';
     const openRelated = destination => {
       search.value = ''; populate(destination);
-      if (chart.group === 'Data flow' && node.dataId) {
+      if (dataGroup(chart.group) && node.dataId) {
         const index = chart.nodes.findIndex(n => n.dataId === node.dataId);
         if (index >= 0) show(index);
       }
@@ -218,7 +219,7 @@ export const flowScript = String.raw`
         choices.append(button);
         appendEvidence(choices,option.dataSite,option.label);
       }
-    } else if (chart.group === 'Data flow' || chart.group === 'Database ER' || (chart.group === 'Security' || chart.group === 'Coverage' || chart.group === 'Architecture comparison')) {
+    } else if (dataGroup(chart.group) || chart.group === 'Database ER' || (chart.group === 'Security' || chart.group === 'Coverage' || chart.group === 'Architecture comparison')) {
       for (const option of chart.edges.filter(e => e.from === id || e.to === id)) {
         const outgoing = option.from === id;
         const peer = chart.nodes[outgoing ? option.to : option.from];
@@ -251,6 +252,17 @@ export const flowScript = String.raw`
         choices.append(button);
       }
     }
+    if (dataGroup(chart.group)) {
+      const detailGroup = chart.group === 'Data flow details' ? 'Data flow' : 'Data flow details';
+      const destination = tracePages.find(i => charts[i].group === detailGroup) ??
+        functionCharts.get(chart.functionId)?.get(detailGroup);
+      if (destination !== undefined) {
+        const button = document.createElement('button');
+        button.textContent = detailGroup === 'Data flow details' ? 'Expression details' : 'Value overview';
+        button.onclick = () => openRelated(destination);
+        choices.append(button);
+      }
+    }
     if (tracePages.length > 2) {
       const select = document.createElement('select');
       select.setAttribute('aria-label', 'Value trace diagram');
@@ -275,8 +287,8 @@ export const flowScript = String.raw`
       choices.append(back);
     }
     get('prev').disabled = !history.length;
-    get('next').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || chart.group === 'Database ER' || (chart.group === 'Security' || chart.group === 'Coverage' || chart.group === 'Architecture comparison') ? true : directedWalk() ? edges.length !== 1 : current === nodes.length - 1;
-    get('play').disabled = chart.group === 'Calls' || chart.group === 'Data flow' || chart.group === 'Database ER' || (chart.group === 'Security' || chart.group === 'Coverage' || chart.group === 'Architecture comparison') || nodes.length === 1 || (chart.group === 'Execution' && edges.length > 1) || (directedWalk() && chart.group !== 'Execution' && edges.length !== 1);
+    get('next').disabled = chart.group === 'Calls' || dataGroup(chart.group) || chart.group === 'Database ER' || (chart.group === 'Security' || chart.group === 'Coverage' || chart.group === 'Architecture comparison') ? true : directedWalk() ? edges.length !== 1 : current === nodes.length - 1;
+    get('play').disabled = chart.group === 'Calls' || dataGroup(chart.group) || chart.group === 'Database ER' || (chart.group === 'Security' || chart.group === 'Coverage' || chart.group === 'Architecture comparison') || nodes.length === 1 || (chart.group === 'Execution' && edges.length > 1) || (directedWalk() && chart.group !== 'Execution' && edges.length !== 1);
   }
   function step(edge) {
     const edges = outgoing();
@@ -376,7 +388,7 @@ export const flowScript = String.raw`
     get('mode').textContent = chart.group === 'Change impact' ? 'Static impact / shortest-path preview · dependency → dependent' : chart.group === 'Execution' ? 'D2  /  Possible path · static analysis' :
       ['React hierarchy','Server actions','Form workflow','Business workflow'].includes(chart.group) ? 'D2 / '+chart.group+' · static evidence' :
       chart.group === 'Feature journey' ? 'D2  /  Possible feature reachability · not runtime order' :
-      chart.group === 'Data flow' ? 'D2  /  Possible value dependencies · not execution order' :
+      dataGroup(chart.group) ? 'D2  /  Possible value dependencies · not execution order' :
       chart.group === 'Architecture comparison' ? 'D2  /  '+(chart.comparisonSide === 'before' ? 'Baseline' : 'Target')+' snapshot · resolved module imports, not runtime order' :
       chart.group === 'Coverage' ? 'D2  /  Measured test sites · not execution order' :
       chart.group === 'Security' ? 'D2  /  Possible source-to-sink dependency · not runtime execution' :
@@ -403,7 +415,7 @@ export const flowScript = String.raw`
       svg('title',{},el,node.label+' · '+node.path+':'+node.line);
       svg('rect',{width:184,height:72,rx:14},el);
       const tag = chart.group === 'Change impact' ? (i === 0 ? 'Changed root' : 'Distance ' + impactResult.distances[i]) : chart.group === 'Execution' ? node.kind : chart.group === 'Architecture' ? 'Module' :
-        chart.group === 'Feature journey' ? (node.callId ? 'Function' : 'Entry') : chart.group === 'Calls' ? 'Function' : chart.group === 'Data flow' ? node.dataKind : chart.group === 'Database ER' ? 'Entity' : chart.group === 'Structure' ? 'Element' : chart.group === 'Symbols' ? 'Symbol' : 'File';
+        chart.group === 'Feature journey' ? (node.callId ? 'Function' : 'Entry') : chart.group === 'Calls' ? 'Function' : dataGroup(chart.group) ? node.dataKind : chart.group === 'Database ER' ? 'Entity' : chart.group === 'Structure' ? 'Element' : chart.group === 'Symbols' ? 'Symbol' : 'File';
       svg('text',{x:92,y:19,class:'df-tag'},el,tag.toUpperCase()+'  /  '+(i+1));
       const label = node.label.length > 38 ? node.label.slice(0,36)+'…' : node.label;
       const rows = label.length > 19 ? [label.slice(0,19),label.slice(19)] : [label];
@@ -424,18 +436,20 @@ export const flowScript = String.raw`
   const category=get('category');
   for (const group of new Set(charts.map(c=>c.group))) category.append(new Option(group,group));
   category.onchange=()=>{journeyReturn=undefined;populate(-1);};
-  let diagramPage=0;
+  let diagramPage=0, searchIndex;
   function populate(index,requested=0) {
     const term = search.value.toLowerCase().trim();
     const groups = new Map();
     picker.replaceChildren();
-    if(index>=0 && category.value!==charts[index]?.group)category.value='';
+    if(index>=0 && category.value!==charts[index]?.group)category.value=charts[index]?.group==='Data flow details'?'Data flow details':'';
+    if (term && !searchIndex) searchIndex = JSON.parse(document.getElementById('df-search').textContent);
     const matches=[];
     charts.forEach((c,i) => {
       if (category.value && c.group!==category.value)return;
+      if (!category.value && c.group==='Data flow details' && charts[index]?.group!=='Data flow details') return;
       if (term && !(c.group+' '+c.title).toLowerCase().includes(term) &&
           !(c.impactRoot !== undefined ? c.paths.some(path => path.toLowerCase().includes(term)) :
-            loadPart('chart', i).nodes.some(node => (node.path+' '+node.label).toLowerCase().includes(term)))) return;
+            searchIndex.rows[i].some(id => searchIndex.terms[id].includes(term)))) return;
       matches.push(i);
     });
     if(term){
