@@ -6,10 +6,17 @@ import { normalizeProjectPath } from "./structuralModule";
 export function* dataFlowCharts(graph: DataGraph): Generator<Flow & { group: string }> {
   const nodes = new Map(graph.nodes.map(n => [n.id, n]));
   const functions = new Map(graph.functions.map(f => [f.id, f]));
+  const isPresentationValue = (id: string) => {
+    const node = nodes.get(id);
+    return node?.kind === "expression" && /^(?:Literal \(|Opaque JSX(?:Element|Fragment)$)/.test(node.label);
+  };
   const owners = new Map<string, DataGraph["edges"]>();
   for (const edge of graph.edges) {
     const from = nodes.get(edge.from), to = nodes.get(edge.to);
     if (!from || !to) continue;
+    // Preserve values carried into arguments and bindings. Standalone static
+    // markup and literal returns are already visible in source and file notes.
+    if (isPresentationValue(edge.from) && to.kind === "return") continue;
     for (const owner of new Set([from.owner, to.owner])) {
       if (!owners.has(owner)) owners.set(owner, []);
       owners.get(owner)!.push(edge);
@@ -18,14 +25,45 @@ export function* dataFlowCharts(graph: DataGraph): Generator<Flow & { group: str
   for (const [owner, edges] of owners) {
     const fn = functions.get(owner);
     if (!fn) continue;
-    for (let offset = 0; offset < edges.length; offset += 12) {
-      const page = edges.slice(offset, offset + 12);
+    // Keep consecutive transfers involving a common variable on the same
+    // page where possible, including parameter and return links across files.
+    const neighbors = new Map<string, number[]>();
+    edges.forEach((edge, index) => {
+      for (const id of new Set([edge.from, edge.to])) {
+        const incident = neighbors.get(id) ?? [];
+        incident.push(index);
+        neighbors.set(id, incident);
+      }
+    });
+    const visited = new Set<number>();
+    const expanded = new Set<string>();
+    const ordered: typeof edges = [];
+    edges.forEach((_, start) => {
+      if (visited.has(start)) return;
+      const queue = [start];
+      visited.add(start);
+      for (let cursor = 0; cursor < queue.length; cursor++) {
+        const edge = edges[queue[cursor]];
+        ordered.push(edge);
+        for (const id of [edge.from, edge.to]) {
+          if (expanded.has(id)) continue;
+          expanded.add(id);
+          for (const next of neighbors.get(id) ?? []) {
+            if (visited.has(next)) continue;
+            visited.add(next);
+            queue.push(next);
+          }
+        }
+      }
+    });
+    for (let offset = 0; offset < ordered.length; offset += 18) {
+      const page = ordered.slice(offset, offset + 18);
       const ids = [...new Set(page.flatMap(e => [e.from, e.to]))];
       const index = new Map(ids.map((id, i) => [id, i]));
       yield {
         group: "Data flow", functionId: owner,
         title: fn.name + " · " + normalizeProjectPath(fn.path) + ":" + fn.line +
-          (edges.length > 12 ? " · page " + (offset / 12 + 1) + "/" + Math.ceil(edges.length / 12) : ""),
+          (ordered.length > 18 ? " · page " + (offset / 18 + 1) + "/" + Math.ceil(ordered.length / 18) : ""),
         nodes: ids.map(id => {
           const n = nodes.get(id)!;
           return { label: n.label, path: normalizeProjectPath(n.path), line: n.line, dataId: id,

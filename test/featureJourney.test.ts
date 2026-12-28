@@ -79,7 +79,7 @@ test("exports and actual module invocations are candidates; names and filename a
 test("feature journeys keep recursive edges, never connect sibling calls in execution order, and bound high fan-out", () => {
   const project = analyze({ "app.ts": 'export function start() { start(); a(); b(); ' +
     Array.from({ length: 45 }, (_, i) => "f" + i + "();").join(" ") + " } function a() {} function b() {} " +
-    Array.from({ length: 45 }, (_, i) => "function f" + i + "() {}").join("\n") });
+    Array.from({ length: 45 }, (_, i) => "function f" + i + "() { return step(); }").join("\n") });
   const journey = [...featureJourneyCharts(project.callGraph!)].find(c => c.title.startsWith("Export start"))!;
   assert.ok(journey.journeyLimited);
   assert.ok(journey.nodes.length <= 24);
@@ -90,9 +90,9 @@ test("feature journeys keep recursive edges, never connect sibling calls in exec
   assert.match(journey.title, /bounded preview/);
 });
 
-test("all journey entries survive beyond the old limit in deterministic order", () => {
-  const source = Array.from({ length: 160 + 5 }, (_, i) => "export function f" + i + "() {}").join("\n");
-  const project = analyze({ "many.ts": source, "route.ts": 'import express from "express"; const app = express(); app.get("/x", () => {});' });
+test("resolved journeys survive beyond the old limit in deterministic order", () => {
+  const source = Array.from({ length: 160 + 5 }, (_, i) => "export function f" + i + "() { return step(); }").join("\n");
+  const project = analyze({ "many.ts": "function step() {}\n" + source, "route.ts": 'import express from "express"; const app = express(); app.get("/x", () => {});' });
   const charts = [...featureJourneyCharts(project.callGraph!)];
   assert.equal(project.callGraph!.entries.length, 160 + 6);
   assert.equal(charts.length, 160 + 6);
@@ -158,4 +158,41 @@ test("framework diagrams connect form submissions to matched Next handlers, acti
 test("dynamic requests, shadowed fetch and unrelated methods do not create storage or endpoint matches",()=>{
  const p=analyze({"a.ts":'function send(fetch:any, db:any){fetch("/api/items");db.create({})} function other(url:string){fetch(url)}'});
  assert.deepEqual(p.files[0].callFacts!.webSteps,[]);
+});
+
+test("React useActionState dispatch routes each form to its own source action", async () => {
+  const project = analyze({
+    "forms.tsx": `import React, { useActionState as useFormState } from "react";
+import * as ReactHooks from "react";
+import { submit, reset } from "./actions";
+export function Contact() {
+  const [, run] = useFormState(submit, null);
+  return <form action={run} />;
+}
+export function Reset() {
+  const [, run] = ReactHooks.useActionState(reset, null);
+  return <form action={run} />;
+}
+export function Alternate() {
+  const [, run] = React.useActionState(reset, null);
+  return <button formAction={run} />;
+}
+export function Unknown(useFormState: any) {
+  const [, run] = useFormState(submit, null);
+  return <form action={run} />;
+}
+export function Reassigned() {
+  let [, run] = useFormState(submit, null);
+  run = reset;
+  return <form action={run} />;
+}`,
+    "actions.ts": '"use server"; import {db} from "./db"; export async function submit(){ return db.item.create({}); } export async function reset() {}',
+    "db.ts": "export const db = makeDb();",
+  });
+  const forms = (await buildFlowReport(project)).charts.filter(chart => chart.group === "Form workflow");
+  assert.deepEqual(forms.map(form => form.nodes.map(node => node.label)), [
+    ["Form action", "Server action · submit", "DB candidate · db.item.create"],
+    ["Form action", "Server action · reset"],
+    ["Form action", "Server action · reset"],
+  ]);
 });

@@ -216,9 +216,9 @@ export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: st
     if (from && from !== value.local) edges.push({ from, to: value.local, label: "import value", site: value.site });
   }
   const signatures = new Map(facts.flatMap(f => f.signatures).map(s => [s.owner, s]));
-  const calls = new Map<string, string>();
+  const calls = new Map<string, { target: string; dispatch?: boolean; scheduled?: boolean }>();
   for (const edge of graph.edges) for (const site of edge.sites)
-    calls.set(keyOfSite(edge.from, site.line, site.column), edge.to);
+    calls.set(keyOfSite(edge.from, site.line, site.column), { target: edge.to, dispatch: site.dispatch, scheduled: site.scheduled });
   let unresolvedCalls = 0;
   // Nested invocation expressions can share a starting position (f()()).
   // The existing public call-site coordinates cannot disambiguate them.
@@ -230,16 +230,18 @@ export function resolveDataGraph(facts: DataFacts[], graph: CallGraph, paths: st
   for (const fact of facts) for (const call of fact.calls) {
     const key = keyOfSite(call.caller, call.site.line, call.site.column);
     const target = occurrences.get(key) === 1 ? calls.get(key) : undefined;
-    const signature = target && signatures.get(target);
+    if (target?.scheduled) continue;
+    const signature = target && signatures.get(target.target);
     if (!signature) { unresolvedCalls++; continue; }
     for (const [i, arg] of call.args.entries()) {
       if (!arg) continue;
-      const index = signature.rest !== undefined && i >= signature.rest ? signature.rest : i;
+      const parameterIndex = i + (target?.dispatch ? 1 : 0);
+      const index = signature.rest !== undefined && parameterIndex >= signature.rest ? signature.rest : parameterIndex;
       for (const param of signature.parameters[index] ?? []) edges.push({
         from: arg, to: param, label: "argument " + (i + 1) + ((signature.parameters[index]?.length ?? 0) > 1 ? " (aggregate)" : ""), site: call.site,
       });
     }
-    if (!signature.generator) for (const value of signature.returns) edges.push({
+    if (!signature.generator && !target?.dispatch) for (const value of signature.returns) edges.push({
       from: value, to: call.result, label: signature.async ? "promised value" : "result", site: call.site,
     });
   }

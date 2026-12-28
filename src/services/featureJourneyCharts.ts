@@ -7,6 +7,11 @@ const MAX_NODES = 24;
 const MAX_EDGES = 36;
 const priority: Record<JourneyEntry["kind"], number> = { route: 0, jsx: 1, dom: 1, module: 2, export: 3 };
 
+const businessEntry = (entry: JourneyEntry) =>
+  entry.label === "Form action" || entry.label === "JSX onSubmit" || entry.label === "DOM submit";
+
+const entryPriority = (entry: JourneyEntry) => businessEntry(entry) ? -1 : priority[entry.kind];
+
 // A journey is a rooted, bounded reachable call graph, not an ordered trace.
 // Recursion/back edges remain real edges; unresolved boundaries never become
 // invented functions. Each node links to its exact control/data/call chart.
@@ -18,7 +23,7 @@ export function* featureJourneyCharts(graph: CallGraph): Generator<Flow & { grou
     if (!outgoing.has(edge.from)) outgoing.set(edge.from, []);
     outgoing.get(edge.from)!.push(edge);
   }
-  const entries = [...graph.entries].sort((a, b) => priority[a.kind] - priority[b.kind] ||
+  const entries = [...graph.entries].sort((a, b) => entryPriority(a) - entryPriority(b) ||
     a.path.localeCompare(b.path) || a.line - b.line || a.column - b.column || a.id.localeCompare(b.id));
   for (const entry of entries) {
     const nodes: FlowNode[] = [{
@@ -63,9 +68,10 @@ export function* featureJourneyCharts(graph: CallGraph): Generator<Flow & { grou
           "calls ×" + edge.sites.length, callSites: edge.sites });
       }
     }
+    if (!edges.length) continue;
     const names = [...targets.keys()].map(id => functions.get(id)?.name).filter(Boolean).slice(0, 4);
     yield {
-      group: "Feature journey",
+      group: businessEntry(entry) ? "Business workflow" : "Feature journey",
       title: entry.label + (names.length ? " → " + names.join(", ") : "") +
         " · " + normalizeProjectPath(entry.path) + ":" + entry.line +
         (limited ? " · bounded preview" : ""),

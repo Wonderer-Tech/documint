@@ -21,7 +21,7 @@ export const securityRules:Record<SecurityRule,{title:string;advice:string;sever
   path:{title:"Potential unsafe filesystem path",advice:"Resolve and validate paths against a permitted root and access policy.",severity:"medium",category:"untrusted"},
   redirect:{title:"Potential open redirect",advice:"Restrict redirect destinations to permitted local routes or explicitly allowed origins.",severity:"medium",category:"untrusted"},
   logging:{title:"Potential sensitive logging",advice:"Redact sensitive fields before logging and restrict log access.",severity:"high",category:"sensitive"},
-  network:{title:"Potential sensitive outbound data",advice:"Review destination, authorization, data minimization and transport protections; outbound use may be intentional.",severity:"medium",category:"sensitive"},
+  network:{title:"Potential sensitive outbound data",advice:"Review destination, authorization, data minimization and transport protections; outbound use may be intentional.",severity:"review",category:"sensitive"},
   "network-url":{title:"Potential untrusted network destination",advice:"Validate permitted schemes, hosts and destinations; server-side fetches may require SSRF protections.",severity:"medium",category:"untrusted"},
   response:{title:"Potential sensitive response data",advice:"Review response authorization and redact fields that should not be exposed.",severity:"high",category:"sensitive"},
 };

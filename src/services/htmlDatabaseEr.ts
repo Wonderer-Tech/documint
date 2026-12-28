@@ -74,7 +74,7 @@ export const databaseErScript=String.raw`
       const table=make('table',undefined,detail),thead=make('thead',undefined,table),head=make('tr',undefined,thead);
       for(const t of ['Field','Type','Key','Nullability','Source'])make('th',t,head);
       const body=make('tbody',undefined,table);
-      for(const f of e.fields){const row=make('tr',undefined,body);make('td',f.name+(f.storageName?' → '+f.storageName:''),row);make('td',f.type||'Unknown',row);make('td',tags(e,f.name)||'—',row);make('td',f.nullable===false?'Not nullable':f.nullable===true?'Nullable':'Unknown',row);source(make('td',undefined,row),{file:e.site.file,line:f.line});}
+      for(const f of e.fields){const row=make('tr',undefined,body);make('td',f.name+(f.storageName?' → '+f.storageName:''),row);make('td',f.type||'Unknown',row);make('td',tags(e,f.name)||'—',row);make('td',f.nullable===false?'Not nullable':f.nullable===true?'Nullable':'Unknown',row);source(make('td',undefined,row),{file:f.file??e.site.file,line:f.line});}
     }
     if(e.keys.length){make('h4','Declared key constraints',detail);for(const k of e.keys){const p=make('p',k.kind+' ('+k.fields.join(', ')+') ',detail);source(p,k.site);}}
     make('h4','Relationships',detail);

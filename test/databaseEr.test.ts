@@ -150,3 +150,32 @@ test("D2 ER geometry and offline HTML generated; visual selection, filters and f
   get("search").value="tenant audit";get("search").oninput!();assert.equal(get("list").children.length,1);
   get("flow").onclick!();assert.equal(report.charts[events[0].options.detail.index].group,"Database ER");
 });
+
+test("MongoDB native driver reports typed collections, inferred ObjectId and declared lookup relationships, and CRUD", async () => {
+  const files = [
+    file("db.ts", `import type { Collection } from "mongodb";
+import type { Article, Author } from "./schema";
+export function articles(): Collection<Article> { return db.collection<Article>("articles"); }
+export function authors(): Collection<Author> { return db.collection<Author>("authors"); }
+export function fake() { return unrelated.collection("fake"); }`, "typescript"),
+    file("schema.ts", `import type {ObjectId} from "mongodb";
+export interface Article { _id: ObjectId; authorId: ObjectId; relatedAuthorId: ObjectId; }
+export type Author = { _id: ObjectId; name: string; };`, "typescript"),
+    file("write.ts", `import { articles } from "./db";
+export function write() {
+  const current = articles();
+  current.insertOne(document);
+  return current.aggregate([{ $lookup: { from: "authors", localField: "relatedAuthorId", foreignField: "_id", as: "joined" } }]);
+}`, "typescript"),
+  ];
+  const model = await buildDatabaseEr(files);
+  assert.deepEqual(model.entities.map(e => e.name), ["articles", "authors"]);
+  assert.deepEqual(model.entities[0].fields.map(f => [f.name, f.type]), [
+    ["_id", "ObjectId"], ["authorId", "ObjectId"], ["relatedAuthorId", "ObjectId"],
+  ]);
+  assert.equal(model.entities[0].fields[0].file, "schema.ts");
+  assert.deepEqual(model.relationships.map(r => [r.kind, r.status]), [
+    ["lookup", "resolved"], ["inferred document reference", "resolved"],
+  ]);
+  assert.deepEqual(model.mongoOperations?.map(op => op.method), ["insertOne", "aggregate"]);
+});

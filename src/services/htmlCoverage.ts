@@ -24,7 +24,7 @@ const label=s=>({covered:'Covered',partial:'Partial',uncovered:'Uncovered',unkno
 const view=get('view'),search=get('search'),state=get('state'),files=get('files'),detail=get('detail');
 for(const v of data.views){const o=make('option',v.label,view);o.value=v.id;}
 const artifacts=get('artifacts');
-if(!data.artifacts.length)make('p','No coverage report discovered. Generate a supported report using your existing test tooling.',artifacts);
+if(!data.artifacts.length)make('p','No coverage report discovered. Generate LCOV, Istanbul JSON, Cobertura, JaCoCo, or a Go coverprofile. Use documint.coverageReportPaths for reports outside the default discovery patterns.',artifacts);
 for(const a of data.artifacts){const d=make('div',undefined,artifacts,'tc-artifact');make('strong',a.path,d);make('p',a.state==='parsed'?a.format+' · '+a.mapped+' mapped · '+a.unmatched+' unmatched · '+a.ambiguous+' ambiguous':a.reason,d);}
 if(data.truncated)make('p','Coverage discovery or reading was limited; evidence may be incomplete.',artifacts);
 let rows=[],selected,page=0,routinePage=0,pointPage=0,pointFilter='';

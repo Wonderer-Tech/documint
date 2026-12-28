@@ -8,7 +8,7 @@ export function codeSearchFragments(report:FlowReport|undefined,nonce:string){
  const functionCharts=new Map<string,ChartLink[]>(),routineCharts=new Map<string,ChartLink[]>(),journeys=new Map<string,ChartLink>(),entities=new Map<string,ChartLink>(),calls=new Map<string,ChartLink>(),imports=new Map<string,ChartLink>();
  const add=(map:Map<string,ChartLink[]>,key:string,c:ChartLink)=>{const rows=map.get(key)??[];if(!rows.some(r=>r.label===c.label))rows.push(c);map.set(key,rows);};
  for(const [i,c] of report.charts.entries()){
-  if(c.journeyId&&c.group==="Feature journey"&&!journeys.has(c.journeyId))journeys.set(c.journeyId,{index:i,label:"Feature journey"});
+  if(c.journeyId&&!journeys.has(c.journeyId))journeys.set(c.journeyId,{index:i,label:c.group});
   if(c.functionId&&["Execution","Calls","Data flow"].includes(c.group))add(functionCharts,c.functionId,{index:i,label:c.group});
   if(c.group==="Execution"&&c.nodes[0]){const key=JSON.stringify([c.nodes[0].path,c.nodes[0].line,c.nodes[0].label]);const rows=routineCharts.get(key)??[];rows.push({index:i,label:"Execution"});routineCharts.set(key,rows);}
   if(c.group==="Database ER")for(const n of c.nodes)if(n.entityId&&!entities.has(n.entityId))entities.set(n.entityId,{index:i,label:"Database ER"});

@@ -1,3 +1,4 @@
+import { analyzeMongo, type MongoOperation } from "../analyzer/mongoEvidence";
 import { posix } from "node:path";
 import type { WorkspaceFile } from "../types";
 import { type ErEntity, type ErReference, type ErFacts, type ErSite } from "../analyzer/erEvidence";
@@ -12,6 +13,7 @@ export interface ErRelationship extends ErReference {
   cardinality:string;
 }
 export interface DatabaseEr {
+  mongoOperations?:MongoOperation[];
   entities:ErEntity[]; relationships:ErRelationship[]; limitations:ErSite[];
   unavailableFiles:string[]; unresolvedAlters:number;
 }
@@ -68,7 +70,9 @@ export function resolveDatabaseEr(facts:ErFacts[],workspacePaths:ReadonlySet<str
         const nullable=fields.some(f=>f.nullable===true);
         cardinality=(unique?"at most one referencing row by declared key":"no matching unique key observed")+
           (required?"; non-null source fields":nullable?"; nullable source field declared":"; source optionality not established");
-      }else if(valid&&ref.kind!=="foreign key")cardinality=ref.many?"declared list reference":"declared single reference";
+      }else if(valid&&ref.kind==="lookup")cardinality="aggregation join; stored relationship and cardinality unverified";
+      else if(valid&&ref.kind==="inferred document reference")cardinality="candidate from identifier type and field name; cardinality unverified";
+      else if(valid&&ref.kind!=="foreign key")cardinality=ref.many?"declared list reference":"declared single reference";
       relationships.push({...ref,targetFields,from:from.id,to:to?.id,status,cardinality});
     }
     from.references=retained;
@@ -85,7 +89,10 @@ export async function buildDatabaseEr(files:WorkspaceFile[],cancelled=()=>false,
     try{facts.push(incremental?incremental.databaseFacts(file,parse):parse());}
     catch{unavailableFiles.push(file.path);}
   }
+  const mongo = analyzeMongo(files, cancelled);
+  facts.push({ entities: mongo.entities, alters: [], limitations: [] });
   const model=resolveDatabaseEr(facts,new Set(files.map(f=>f.path)));
+  model.mongoOperations = mongo.operations;
   model.unavailableFiles=unavailableFiles;return model;
 }
 // Bound diagram layouts, not evidence. Each resolved relation appears on at
@@ -99,7 +106,7 @@ export function* databaseErCharts(model:DatabaseEr):Generator<Flow & {group:stri
     const indexes=new Map(ids.map((id,j)=>[id,j]));
     yield {group:"Database ER",title:"Relationships "+(i+1)+"–"+(i+page.length)+" of "+relations.length,structure:true,
       nodes:ids.map(id=>{const e=entities.get(id)!;return {label:e.name,path:e.site.file,line:e.site.line,kind:"action",entityId:id};}),
-      edges:page.map(r=>({from:indexes.get(r.from)!,to:indexes.get(r.to!)!,label:r.kind==="foreign key"?r.fields.join(", ").slice(0,80)+" → "+r.targetFields.join(", ").slice(0,80):r.fields.join(", ").slice(0,80),
+      edges:page.map(r=>({from:indexes.get(r.from)!,to:indexes.get(r.to!)!,label:r.kind==="inferred document reference"?"Inferred · "+r.fields.join(", ").slice(0,70):r.kind==="lookup"?"Lookup · "+r.fields.join(", ").slice(0,70):r.kind==="foreign key"?r.fields.join(", ").slice(0,80)+" → "+r.targetFields.join(", ").slice(0,80):r.fields.join(", ").slice(0,80),
         dataSite:{path:r.site.file,line:r.site.line,column:1}}))};
   }
   const isolated=model.entities.filter(e=>!incident.has(e.id));

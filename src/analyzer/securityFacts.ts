@@ -18,6 +18,11 @@ export function credentialLiteral(value:string|undefined,name?:string):boolean{
   // validity checks, and ordinary example / placeholder values are excluded.
   if(/-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/.test(value)||/^(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|xox[baprs]-[A-Za-z0-9-]{15,}|sk-(?:proj-)?[A-Za-z0-9_-]{25,}|AKIA[A-Z0-9]{16})$/.test(value))return true;
   if(!credentialName(name)||value.length<4||value.length>65536)return false;
+  const binding = name?.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+  if (/^(?:password|passwd)_(?:digest|algorithm)$/.test(binding ?? "") &&
+      /^(?:sha-?(?:1|224|256|384|512)|sha3-?(?:224|256|384|512))$/i.test(value)) return false;
+  if (/^(?:session_cookie|session_cookie_name)$/.test(binding ?? "") &&
+      /^[a-z][a-z0-9]*(?:[_-][a-z][a-z0-9]*)*[_-]session$/.test(value)) return false;
   if(/^(?:\s*|null|none|undefined|true|false|redacted|masked|placeholder|\*+|x+|\.{2,}|<[^>]+>|\$\{[^}]+\}|\$[A-Z_][A-Z_0-9]*|(?:your|example|dummy|sample|test|fake|insert|replace)[-_ ]*(?:api[-_ ]?key|token|secret|password|value|credential)?(?:[-_ ]*here)?|process\.env\..+)$/i.test(value.trim()))return false;
   return true;
 }

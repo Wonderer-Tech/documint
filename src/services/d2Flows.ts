@@ -183,7 +183,7 @@ export async function buildFlowReport(project: ProjectAnalysis, cancelled = () =
       yield* securityCharts(report.security!);
       yield* coverageCharts(report.coverage!);
       yield* architectureComparisonCharts(report.architectureComparison);
-      yield* frameworkCharts(analysis.project,api);
+      yield* frameworkCharts(analysis.project,api,report.database?.mongoOperations);
       yield* projectCharts(analysis.project);
       yield* databaseErCharts(report.database!);
     }

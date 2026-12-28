@@ -1,11 +1,11 @@
 // Unresolved, versioned source facts. No database connection or schema values.
-export type ErFormat = "SQL" | "Prisma" | "Drizzle" | "Mongoose";
+export type ErFormat = "SQL" | "Prisma" | "Drizzle" | "Mongoose" | "MongoDB";
 export interface ErSite { file: string; line: number }
-export interface ErField { name: string; storageName?: string; type?: string; nullable?: boolean; line: number }
+export interface ErField { name: string; storageName?: string; type?: string; nullable?: boolean; file?: string; line: number }
 export interface ErKey { kind: "PK" | "UNIQUE"; fields: string[]; site: ErSite }
 export interface ErReference {
   fields: string[]; target: string; targetFields: string[]; site: ErSite;
-  kind: "foreign key" | "relation" | "document reference";
+  kind: "foreign key" | "relation" | "document reference" | "lookup" | "inferred document reference";
   targetBinding?: { source?: string; name: string };
   many?: boolean; implicitTargetKey?: boolean;
 }

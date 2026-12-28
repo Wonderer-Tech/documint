@@ -26,7 +26,7 @@ export interface WebStep { form?:boolean; owner:string; path:string; line:number
 export interface CallFacts {
   webSteps?:WebStep[];
   functions: CallFunction[];
-  calls: { caller: string; target?: Reference; render?:boolean; line: number; column: number }[];
+  calls: { caller: string; target?: Reference; render?:boolean; dispatch?:boolean; scheduled?:boolean; line: number; column: number }[];
   exports: { name: string; target?: Reference }[];
   stars: string[];
   data?: DataFacts;
@@ -35,13 +35,13 @@ export interface CallFacts {
 }
 export interface CallGraph {
   functions: CallFunction[];
-  edges: { from: string; to: string; sites: { line: number; column: number; render?:boolean }[] }[];
+  edges: { from: string; to: string; sites: { line: number; column: number; render?:boolean; dispatch?:boolean; scheduled?:boolean }[] }[];
   unresolved: number;
   unresolvedByCaller: Record<string, number>;
   entries: JourneyEntry[];
 }
 
-interface Binding { data?: string; value?: Value; alias?: { node: t.Node; scope: Scope }; written?: boolean; ambient?: boolean }
+interface Binding { actionState?: { call: t.CallExpression; scope: Scope }; data?: string; value?: Value; alias?: { node: t.Node; scope: Scope }; written?: boolean; ambient?: boolean }
 interface Scope { parent?: Scope; bindings: Map<string, Binding>; variable?: boolean }
 const scopeOf = (parent?: Scope, variable = false): Scope => ({ parent, bindings: new Map(), variable });
 const lineOf = (node: t.Node) => node.loc?.start.line ?? 1;
@@ -229,6 +229,8 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
       if (node.kind === "var") while (!target.variable && target.parent) target = target.parent;
       for (const decl of node.declarations) {
         const init = decl.init && unwrap(decl.init);
+        const dispatch = decl.id.type === "ArrayPattern" && decl.id.elements[1]?.type === "Identifier"
+          ? decl.id.elements[1] : undefined;
         const dataTargets: string[] = [];
         for (const name of patternNames(decl.id)) {
           const dataId = target.bindings.get(name)?.data ?? data.declaration(decl.id, caller, name, "binding");
@@ -236,6 +238,9 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
           if (node.kind === "const" && decl.id.type === "Identifier" && init) {
             if (isFunction(init)) binding.value = { id: functionId(init, decl) };
             else binding.alias = { node: init, scope };
+          }
+          if (node.kind === "const" && dispatch?.name === name && init?.type === "CallExpression") {
+            binding.actionState = { call: init, scope };
           }
           bind(target, name, binding);
           if(binding.value&&"id" in binding.value&&init)candidate(name,init,target,binding);
@@ -339,6 +344,25 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     const target = unsafe ? undefined : value(node, scope);
     return target && !("namespace" in target) ? target : undefined;
   };
+  // React passes previous state to the action when a form dispatches it.
+  // Resolve that action only for forms, where the implicit argument positions
+  // do not have to be modeled as an ordinary JavaScript call.
+  function actionStateReference(expression: t.Node, scope: Scope): Reference | undefined {
+    const identifier = unwrap(expression);
+    if (identifier.type !== "Identifier") return;
+    const binding = lookup(scope, identifier.name);
+    if (!binding?.actionState || binding.written) return;
+    const { call, scope: declarationScope } = binding.actionState;
+    const callee = unwrap(call.callee);
+    const hook = reference(callee, declarationScope);
+    const namedImport = hook && "source" in hook && hook.source === "react" && hook.name === "useActionState";
+    const receiver = callee.type === "MemberExpression" &&
+      propertyName(callee.property, callee.computed) === "useActionState"
+      ? reference(callee.object, declarationScope) : undefined;
+    const defaultImport = receiver && "source" in receiver && receiver.source === "react" && receiver.name === "default";
+    const action = call.arguments[0];
+    if ((namedImport || defaultImport) && action) return reference(action, declarationScope);
+  }
   const entries: EntryFact[] = [];
   const addEntry = (kind: EntryFact["kind"], label: string, node: t.Node, targets: EntryFact["targets"], api?: ApiRouteRegistration) =>
     entries.push({ kind, label, line: lineOf(node), column: (node.loc?.start.column ?? 0) + 1, targets, ...(api ? { api } : {}) });
@@ -583,7 +607,7 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
         const method=literal((attrs.get("method")??attrs.get("formMethod"))?.value)?.toUpperCase()??"GET";
         if(method==="GET"||method==="POST")webSteps.push({owner:caller,path,line:lineOf(attr),method,url,form:true});
       }else{
-        const target=reference(v,scope);
+        const target=reference(v,scope) ?? actionStateReference(v,scope);
         if(target)addEntry("jsx","Form action",attr,[{target,label:"submit"}]);
       }
     }
@@ -753,8 +777,18 @@ export function collectCallFacts(program: t.Program, path: string): CallFacts & 
     }
     return target?[{caller,target,line:lineOf(node),column:(node.loc?.start.column??0)+1,render:true}]:[];
   });
-  return { webSteps, functions, exports, stars, entries, api, deadCode, dependencyFacts, securityFacts, securityRedactions:security.redactions, data: data.finish(unsafe, stars), calls: [...renderCalls,...pending.map(({ caller, node, scope }) =>
-    ({ caller, target: reference(node.callee, scope), line: lineOf(node), column: (node.loc?.start.column ?? 0) + 1 }))] };
+  const calls: CallFacts["calls"] = pending.map(({ caller, node, scope }) => {
+    const direct = reference(node.callee, scope);
+    const dispatch = direct ? undefined : actionStateReference(node.callee, scope);
+    const callback = node.arguments[0];
+    const scheduled = direct && "source" in direct && direct.source === "react" &&
+      direct.name === "startTransition" && callback && isFunction(callback) ? reference(callback, scope) : undefined;
+    return { caller, target: scheduled ?? dispatch ?? direct, line: lineOf(node),
+      column: (node.loc?.start.column ?? 0) + 1, ...(dispatch ? { dispatch: true } : {}),
+      ...(scheduled ? { scheduled: true } : {}) };
+  });
+  return { webSteps, functions, exports, stars, entries, api, deadCode, dependencyFacts, securityFacts,
+    securityRedactions:security.redactions, data: data.finish(unsafe, stars), calls: [...renderCalls, ...calls] };
 }
 
 const normalize = (path: string) => path.replace(/\\/g, "/");
@@ -816,7 +850,7 @@ export function resolveCallGraph(project: ProjectAnalysis): CallGraph {
     const key = JSON.stringify([call.caller, to]);
     let edge = edges.get(key);
     if (!edge) { edge = { from: call.caller, to, sites: [] }; edges.set(key, edge); }
-    edge.sites.push({ line: call.line, column: call.column, ...(call.render?{render:true}:{}) });
+    edge.sites.push({ line: call.line, column: call.column, ...(call.render?{render:true}:{}), ...(call.dispatch ? { dispatch: true } : {}), ...(call.scheduled ? { scheduled: true } : {}) });
   }
   for (const [path, file] of files) for (const [index, fact] of file.callFacts!.entries.entries()) {
     const targets = fact.targets.flatMap(t => {
