@@ -256,3 +256,20 @@ test("array method evidence reconciles unresolved names and does not invent loca
   ]);
   assert.ok(!edges.some(edge => edge.label === "argument 1"));
 });
+
+test("other receiver counts reconcile without inventing local edges for runtime APIs", () => {
+  const { data, edges } = graph({ "app.ts": `
+    export function run(custom: () => any) {
+      const viewer = document.createTreeWalker(document.body);
+      viewer.nextNode();
+      Object.values({ x: 1 }).entries();
+      custom().nextNode();
+      custom().someUnknownMethod();
+    }
+  ` });
+  assert.deepEqual({ ...data.unresolvedOtherMethods }, { nextNode: 1, "Other methods": 1 });
+  assert.equal(data.callResultBreakdown?.other, 2);
+  assert.equal(data.arrayCalls?.find(row => row.target === "Array.prototype.entries")?.example.line, 5);
+  assert.equal(data.runtimeCalls?.find(row => row.target === "TreeWalker.nextNode")?.example.line, 4);
+  assert.ok(!edges.some(edge => edge.label === "argument 1"));
+});

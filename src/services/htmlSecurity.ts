@@ -20,7 +20,7 @@ export function securityFragments(report:FlowReport|undefined,nonce:string){
 export const securityScript=String.raw`
 (()=>{
   const root=document.getElementById('dm-security');if(!root)return;
-  const {findings,totals,coverage,omitted,sourceCount,sinkCount,unresolvedCalls,unresolvedCallBreakdown,dynamicReceiverBreakdown,producedReceiverBreakdown,callResultBreakdown,mongoCalls,stringCalls,unresolvedStringMethods,arrayCalls,unresolvedArrayMethods,rules,charts}=JSON.parse(document.getElementById('sv-data').textContent);
+  const {findings,totals,coverage,omitted,sourceCount,sinkCount,unresolvedCalls,unresolvedCallBreakdown,dynamicReceiverBreakdown,producedReceiverBreakdown,callResultBreakdown,mongoCalls,stringCalls,unresolvedStringMethods,arrayCalls,unresolvedArrayMethods,runtimeCalls,unresolvedOtherMethods,rules,charts}=JSON.parse(document.getElementById('sv-data').textContent);
   const get=k=>root.querySelector('[data-sv="'+k+'"]');
   const make=(tag,text,p,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;p.appendChild(e);return e;};
   const button=(text,p,fn)=>{const b=make('button',text,p);b.type='button';b.onclick=fn;return b;};
@@ -55,7 +55,7 @@ export const securityScript=String.raw`
           for(const [key,label] of Object.entries(names)){
             const method=make('li',undefined,methodRows);
             make('span',label+' · '+callResultBreakdown[key],method);
-            const remaining=key==='stringNamed'?unresolvedStringMethods:key==='arrayNamed'?unresolvedArrayMethods:undefined;
+            const remaining=key==='stringNamed'?unresolvedStringMethods:key==='arrayNamed'?unresolvedArrayMethods:key==='other'?unresolvedOtherMethods:undefined;
             if(!callResultBreakdown[key]||!remaining)continue;
             const labels=make('ul',undefined,method);
             for(const [name,count] of Object.entries(remaining).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])))
@@ -79,6 +79,7 @@ export const securityScript=String.raw`
   showRecognizedCalls('MongoDB driver calls',mongoCalls);
   showRecognizedCalls('String built-in calls',stringCalls);
   showRecognizedCalls('Array built-in calls',arrayCalls);
+  showRecognizedCalls('DOM and runtime API calls',runtimeCalls);
   for(const [key,value] of Object.entries(rules)){const o=make('option',value.title,rule);o.value=key;}
   const traceSteps = (${securityTraceSteps.toString()});
   let filtered=[],selected,page=0,tracePage=0;const size=24;

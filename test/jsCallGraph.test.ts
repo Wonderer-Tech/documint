@@ -523,3 +523,62 @@ test("cross-file Array and String prototype writes invalidate the corresponding 
   assert.ok(!graph.edges.some(edge => edge.sites.some(site => site.scheduled)));
   assert.equal(Object.values(graph.arrayCallSites ?? {}).length, 0);
 });
+
+test("DOM producers retain exact receiver evidence through aliases and guarded elements", () => {
+  const graph = analyze({ "app.ts": `
+    document.body.style.color = "blue";
+    function selected() {
+      const selection = window.getSelection();
+      if (!selection) return null;
+      const node = selection.anchorNode;
+      const element = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+      return element?.closest("a") ?? null;
+    }
+    export function editor(input: unknown, root: Node) {
+      document.createTreeWalker(root).nextNode();
+      const container = document.createElement("section");
+      container.innerHTML = "<h1>Test</h1>";
+      container.querySelector("h1")?.remove();
+      selected()?.getAttribute("href");
+      if (!(input instanceof HTMLImageElement)) return;
+      input.closest("figure")?.querySelector("figcaption");
+    }
+  ` });
+  const sites = Object.values(graph.runtimeCallSites ?? {});
+  assert.ok(sites.some(site => site.line === 11 && site.target === "TreeWalker.nextNode"));
+  assert.ok(sites.some(site => site.line === 14 && site.target === "Element.remove"));
+  assert.ok(sites.some(site => site.line === 15 && site.target === "Element.getAttribute"));
+  assert.ok(sites.some(site => site.line === 17 && site.target === "Element.querySelector"));
+});
+
+test("runtime evidence stops at rebound receivers, prototype writes and remapped imports", () => {
+  const files = [
+    { path: "tsconfig.json", language: "json", content: '{"compilerOptions":{"paths":{"crypto":["./fake.ts"]}}}' },
+    { path: "fake.ts", language: "typescript", content: "export function createHash(name: string){ return custom; }" },
+    { path: "patch.ts", language: "typescript", content: 'Reflect.defineProperty(Element.prototype, "remove", descriptor);' },
+    { path: "app.ts", language: "typescript", content: `
+      import { createHash } from "crypto";
+      function shadow(document: any) { document.createElement("div").remove(); }
+      document.createElement("div").remove();
+      const element = document.createElement("div");
+      element.remove = custom;
+      element.remove();
+      createHash("sha256").update("example").digest("hex");
+    ` },
+  ];
+  const graph = new SourceAnalyzer().analyzeProject(files).callGraph!;
+  assert.ok(Object.values(graph.runtimeCallSites ?? {}).every(site => site.target === "Document.createElement"));
+});
+
+test("exact Node factory bindings, Math and fresh Sets preserve receiver identity", () => {
+  const graph = analyze({ "app.ts": `
+    import { createHash as hash } from "node:crypto";
+    function collect() { return new Set(); }
+    collect().add("item");
+    Math.floor(3.4).toString();
+    hash("sha256").update("text").digest("hex");
+  ` });
+  assert.deepEqual(Object.values(graph.runtimeCallSites ?? {}).map(site => site.target), [
+    "Set.prototype.add", "Number.prototype.toString", "node:crypto.Hash.digest", "node:crypto.Hash.update",
+  ]);
+});
