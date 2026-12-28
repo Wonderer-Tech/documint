@@ -29,6 +29,10 @@ Generate searchable **Markdown and HTML documentation** for a workspace, folder,
   </tr>
 </table>
 
+[![DocuMint’s Flow explorer showing both branches of an order submission routine](resources/readme/report-execution.jpg)](resources/readme/report-execution.jpg)
+
+*The Flow explorer pauses at a branch in the Northstar Store demo report.*
+
 ## Quick start
 
 1. Install DocuMint in VS Code 1.146.0 or later. For an offline installation, download the VSIX from Releases and use **Extensions → Install from VSIX**.
@@ -42,6 +46,31 @@ Generate searchable **Markdown and HTML documentation** for a workspace, folder,
 | **AI** | The same source facts and visuals, with explanations of file purpose, business logic, control flow, and error handling. |
 
 AI providers include OpenAI, Anthropic, OpenRouter, DeepSeek, Ollama, LM Studio, and custom endpoints. Ollama and LM Studio use local runtimes without an API key. Cloud providers receive source needed for analysis, subject to the extension’s consent flow.
+
+## Inside the report
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Static call graph</strong><br>
+      <a href="resources/readme/report-calls.jpg"><img src="resources/readme/report-calls.jpg" alt="The submitOrder call graph linking the API handler to quote, persistence, and confirmation routines." width="500"></a>
+    </td>
+    <td width="50%" valign="top">
+      <strong>API explorer</strong><br>
+      <a href="resources/readme/report-api.jpg"><img src="resources/readme/report-api.jpg" alt="The POST orders endpoint with its registered handler, request body access, and response source links." width="500"></a>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Database ER diagram</strong><br>
+      <a href="resources/readme/report-database.jpg"><img src="resources/readme/report-database.jpg" alt="An ER diagram linking order items, orders, and customers, with the orders fields and foreign key selected." width="500"></a>
+    </td>
+    <td width="50%" valign="top">
+      <strong>Offline code search</strong><br>
+      <a href="resources/readme/report-search.jpg"><img src="resources/readme/report-search.jpg" alt="A search for submitOrder showing the matching function, its source lines, and links to its diagrams." width="500"></a>
+    </td>
+  </tr>
+</table>
 
 ## Flow explorer
 
