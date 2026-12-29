@@ -2,6 +2,25 @@
 
 All notable changes to DocuMint are documented here.
 
+## 1.0.13 — Offline Flow Explorer
+
+### Added
+
+- Added interactive D2 execution paths, caller/callee graphs, data flow, feature journeys, and change impact views to both Local and AI HTML reports.
+- Added offline explorers for API routes, database relationships, Git history, architecture changes, test coverage, complexity, dead code, circular dependencies, and potential source-to-sink flows.
+- Added offline source search with links to matching declarations and diagrams.
+
+### Changed
+
+- Reuse unchanged source analysis and diagram layouts through incremental generation. Load diagram payloads on demand and run local analysis, rendering, and D2 layout work outside the extension host.
+- Expanded source-backed call resolution for DOM and React events, local callbacks, native APIs, strings, arrays, and MongoDB cursors. The report breaks down unresolved call sites by reason and receiver origin.
+- Added README screenshots for the Flow Explorer, call graph, API explorer, database diagrams, and source search.
+
+### Fixed
+
+- Fixed trace attribution and navigation across diagram pages, and distinguished call sites that share source coordinates.
+- Repaired packaged D2 startup and excluded generated test reports from workspace scans.
+
 ## 1.0.12 — Interactive Project Map (2026-12-09)
 
 ### Added

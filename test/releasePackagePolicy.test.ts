@@ -83,10 +83,12 @@ test("README-only media stays out of VSIX while runtime icons remain packageable
     );
   }
 
+  assert.ok(ignored.has("resources/readme/report-*.jpg"), "README gallery should be excluded from the VSIX");
+
   const marketplaceBadge = readme.match(
-    /img\.shields\.io\/badge\/Marketplace%20installs-([1-9]\d*)%2B-brightgreen/,
+    /img\.shields\.io\/badge\/Marketplace%20downloads-([1-9]\d*)%2B-brightgreen/,
   );
-  assert.ok(marketplaceBadge, "README must show a positive VS Code Marketplace install count");
+  assert.ok(marketplaceBadge, "README must show a positive VS Code Marketplace download count");
   assert.match(
     readme,
     new RegExp(`\\b${marketplaceBadge[1]}\\+ Marketplace downloads and counting\\b`),

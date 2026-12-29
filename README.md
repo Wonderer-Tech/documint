@@ -6,14 +6,14 @@
 
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 ![VS Code](https://img.shields.io/badge/VS%20Code-%3E%3D1.146.0-blue)
-![Version](https://img.shields.io/badge/version-1.0.12-green)
-![Marketplace installs](https://img.shields.io/badge/Marketplace%20installs-700%2B-brightgreen)
+![Version](https://img.shields.io/badge/version-1.0.13-green)
+![Marketplace downloads](https://img.shields.io/badge/Marketplace%20downloads-850%2B-brightgreen)
 
 Generate searchable **Markdown and HTML documentation** for a workspace, folder, or file. Explore project structure, dependencies, APIs, and source links straight from the report.
 
 [Install from VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=wonderertech.documint) · [Releases](https://github.com/Wonderer-Tech/documint/releases) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
-700+ Marketplace downloads and counting.
+850+ Marketplace downloads and counting.
 
 <table>
   <tr>
@@ -53,21 +53,21 @@ AI providers include OpenAI, Anthropic, OpenRouter, DeepSeek, Ollama, LM Studio,
   <tr>
     <td width="50%" valign="top">
       <strong>Static call graph</strong><br>
-      <a href="resources/readme/report-calls.jpg"><img src="resources/readme/report-calls.jpg" alt="The submitOrder call graph linking the API handler to quote, persistence, and confirmation routines." width="500"></a>
+      <a href="https://raw.githubusercontent.com/Wonderer-Tech/documint/main/resources/readme/report-calls.jpg"><img src="resources/readme/report-calls.jpg" alt="The submitOrder call graph linking the API handler to quote, persistence, and confirmation routines." width="500"></a>
     </td>
     <td width="50%" valign="top">
       <strong>API explorer</strong><br>
-      <a href="resources/readme/report-api.jpg"><img src="resources/readme/report-api.jpg" alt="The POST orders endpoint with its registered handler, request body access, and response source links." width="500"></a>
+      <a href="https://raw.githubusercontent.com/Wonderer-Tech/documint/main/resources/readme/report-api.jpg"><img src="resources/readme/report-api.jpg" alt="The POST orders endpoint with its registered handler, request body access, and response source links." width="500"></a>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <strong>Database ER diagram</strong><br>
-      <a href="resources/readme/report-database.jpg"><img src="resources/readme/report-database.jpg" alt="An ER diagram linking order items, orders, and customers, with the orders fields and foreign key selected." width="500"></a>
+      <a href="https://raw.githubusercontent.com/Wonderer-Tech/documint/main/resources/readme/report-database.jpg"><img src="resources/readme/report-database.jpg" alt="An ER diagram linking order items, orders, and customers, with the orders fields and foreign key selected." width="500"></a>
     </td>
     <td width="50%" valign="top">
       <strong>Offline code search</strong><br>
-      <a href="resources/readme/report-search.jpg"><img src="resources/readme/report-search.jpg" alt="A search for submitOrder showing the matching function, its source lines, and links to its diagrams." width="500"></a>
+      <a href="https://raw.githubusercontent.com/Wonderer-Tech/documint/main/resources/readme/report-search.jpg"><img src="resources/readme/report-search.jpg" alt="A search for submitOrder showing the matching function, its source lines, and links to its diagrams." width="500"></a>
     </td>
   </tr>
 </table>

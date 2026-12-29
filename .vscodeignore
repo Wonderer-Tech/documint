@@ -71,6 +71,7 @@ desktop.ini
 resources/readme/local-first.png
 resources/readme/project-map.png
 resources/readme/optional-ai.png
+resources/readme/report-*.jpg
 integrations/**
 plugins/**
 **/node_modules/**
